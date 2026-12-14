@@ -121,3 +121,6 @@ PR and main-push Actions run the stable **Frontend CI** job: `npm ci --ignore-sc
 all Node tests, build and artifact check. After its first successful remote run,
 the owner adds **Frontend CI** as a required main check. Local results do not prove
 remote CI or browser compatibility. The foundation review precedes screen migration.
+
+Candidate publication and its production boundary are documented in
+[ARTIFACT_DELIVERY.md](docs/ARTIFACT_DELIVERY.md).
