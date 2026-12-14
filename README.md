@@ -1,13 +1,123 @@
 # Job Agent AI Frontend
 
-Web interface for browsing vacancies, reviewing skill matches, and managing a skills profile.
+React frontend foundation. Vacancies, Skills, reports, authentication and saving
+have **not** been migrated. The shell switches between explicit preview screens
+and a local preview profile; it makes no backend requests and persists no account data.
 
-The initial source and test fixtures were copied from the released [Job Agent backend revision](https://github.com/AlexS968/job-agent/tree/83306863aba9a7cc5f7b12fcc4e0ca2ed7960e10). The directory layout keeps the released Node tests and fixture references intact during the initial import.
+## Local development and checks
 
-Run the imported Node tests with Node.js 24.
+Use Node.js **24.10.0** (pinned in `.node-version` and `package.json`).
 
 ```sh
-node --test infra/page/tests/*.test.js
+npm ci
+npm run dev
 ```
 
-The two browser journeys are included for the frontend migration. Running them requires the browser and the matching backend test servers from the pinned revision. The migration will wire those servers into frontend CI.
+Open the localhost URL printed by Vite. Select Vacancies/Skills and Germany/Austria
+to inspect the shell. These selectors do not grant access or activate matching.
+
+```sh
+npm run typecheck
+npm test
+npm run build
+npm run check:artifact
+```
+
+`npm test` runs the four imported Node suites, then the new artifact-validator tests.
+The 110 imported tests exercise the retained JavaScript behavior with synthetic
+transports/DOM. They do not prove React-screen parity or live acceptance.
+
+The initial `infra/` source and fixtures were copied from the released
+[backend revision](https://github.com/AlexS968/job-agent/tree/83306863aba9a7cc5f7b12fcc4e0ca2ed7960e10).
+They remain unchanged and are not bundled into the preview.
+The imported browser journeys require matching backend test servers; they are
+not wired into this foundation CI. Verify cross-repository Actions access and pin
+the backend revision before connecting those scenarios. No production transport
+or credentials belong in a fixture.
+
+## Module boundaries
+
+Create directories when their first implementation arrives, not as empty placeholders.
+
+| Area | Ownership |
+| --- | --- |
+| `src/app/` | React shell, screen navigation and active profile. Screens communicate through the shell. |
+| `src/session/` (planned) | One session owner for every React screen and legacy report; identity, CSRF, expiration and logout lifecycle. |
+| `src/api/` (planned) | Shared transport using that session; common read cancellation/error handling and exact write/recovery contracts. |
+| `src/features/vacancies/` (planned) | Vacancies React screen; no direct access to Skills internals. |
+| `src/features/skills/` (planned) | Skills React screen; no separate session or independent write transport. |
+| `src/legacy/source-report/`, `src/legacy/market-analysis/` (planned) | Each legacy report owns only its dedicated DOM mount and a mount/dispose adapter. |
+
+There is one React entry, `src/main.tsx`, with `StrictMode`. The foundation uses
+Vite's JSX/TypeScript build and strict TypeScript checking, without a router or
+additional UI/test framework. Legacy scripts are not loaded by `index.html`.
+
+### Routing migration contract (F2)
+
+Screen migration will implement four hash routes: `#vacancies`, `#skills`,
+`#source-report` and `#market-analysis`. An empty or unknown hash opens Vacancies.
+Preserve direct links, browser Back/Forward and return to the requested screen
+through the existing `sign-in-view` sign-in handoff. Paths such as `/vacancies`
+remain API routes; they are not React screen routes. Hash routing is a migration
+contract, not implemented navigation in this foundation preview.
+
+### Session, exact retry and cleanup migration contracts (F3)
+
+The future session/transport owns account/session boundaries, CSRF and sealed
+pending-write storage. The first React release must read and write the existing
+`sessionStorage` keys and record formats for both decisions and Skills. Preserve
+owner binding, and profile/vacancy binding wherever the original contract has it,
+along with existing storage limits and rejection of corrupt records. Reuse the
+retained browser-session/read-recovery behavior until its replacement is mapped
+and tested.
+
+An exact retry uses the original UUID, revision and serialized payload, including
+its original scale. Switching frontend versions must not lose the retained record,
+reconstruct its payload or assign a new UUID. Matching current values do not prove
+that an uncertain write succeeded; navigation/unmount must not discard or replay
+it. Feature components must not create parallel session owners or automatically
+rebase uncertain requests. Preserve the `job-agent-vacancy-sort` preference key,
+its existing storage location and format. Logout/account changes fence late
+responses across all screens.
+
+Legacy reports receive session/transport and profile from the shell; they must not
+create their own auth flow. Their disposer removes listeners, aborts reads, releases
+subscriptions/timers and clears only their owned mount. Late callbacks must be fenced
+by the disposed instance/profile generation. Cleanup does not erase retained writes.
+React effect cleanup must tolerate StrictMode's setup/cleanup cycle.
+These are migration requirements, not implemented auth/save behavior in this PR.
+
+## Static artifact and CI
+
+`dist/` contains only the new shell: `index.html`, hashed JS/CSS assets and
+`.vite/manifest.json`. Vite uses relative asset URLs. `npm run check:artifact`
+checks the single HTML entry, its emitted module/CSS references, manifest
+imports and the exact file inventory. Missing, external, unsafe or unlisted files
+fail validation. Hashed asset names may change between builds; the manifest is
+the source of truth. No deployment, backend rewrite or hosting configuration is
+part of this PR.
+
+### Independent delivery and same-origin contract (F1)
+
+The frontend is released independently of the backend while retaining the current
+site origin shared with the API and its session. Serve HTML at `/` with
+`Cache-Control: no-store`; preserve the existing CSP. Vite's hashed `dist/assets`
+files are build output, not a new public `/assets/*` route contract. Production
+release preparation must map those files and HTML references to existing routes,
+for example `/app.js?v=<release-id>` and `/style.css?v=<release-id>`.
+The release artifact contains exactly one JS entry and one CSS file, with no
+code splitting, dynamic imports, or emitted asset files such as fonts or images
+from CSS `url()`; serve images through existing routes such as `/?asset=brand-icon`.
+
+Upload immutable version files to S3 and verify them before atomically switching
+the active-version pointer. Keep the previous version available to open tabs and
+for rollback, including its version-specific asset URLs. Fallback static files
+remain packaged with the current API. A versioned JS or CSS request serves the
+exact requested version or fails with 404 or 503, and packaged fallback serves
+only its own index and matching assets as a complete set. Delivery implementation is a separate task;
+this PR defines the contract without changing hosting, API routes or CSP.
+
+PR and main-push Actions run the stable **Frontend CI** job: `npm ci`, typecheck,
+all Node tests, build and artifact check. After its first successful remote run,
+the owner adds **Frontend CI** as a required main check. Local results do not prove
+remote CI or browser compatibility. The foundation review precedes screen migration.

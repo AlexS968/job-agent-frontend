@@ -1,0 +1,29 @@
+{
+  "name": "job-agent-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": "24.10.0"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run test:imported && npm run test:foundation",
+    "test:imported": "node --test infra/page/tests/*.test.js",
+    "test:foundation": "node --test tests/*.test.mjs",
+    "build": "vite build",
+    "check:artifact": "node scripts/check-artifact.mjs"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "parse5": "8.1.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.3"
+  }
+}
