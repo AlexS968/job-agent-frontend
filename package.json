@@ -12,7 +12,8 @@
     "test:imported": "node --test infra/page/tests/*.test.js",
     "test:foundation": "node --test tests/*.test.mjs",
     "build": "vite build",
-    "check:artifact": "node scripts/check-artifact.mjs"
+    "check:artifact": "node scripts/check-artifact.mjs",
+    "publish:candidate": "node scripts/publish-candidate.mjs"
   },
   "dependencies": {
     "react": "19.3.1",
