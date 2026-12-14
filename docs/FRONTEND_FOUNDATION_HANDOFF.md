@@ -121,3 +121,59 @@ first remote run. No backend/AWS/Terraform/production changes.
 Task: owner's frontend foundation brief, recorded in
  docs/FRONTEND_FOUNDATION_HANDOFF.md and README.md.
 ```
+
+## PR #1 Sonar correction (2026-12-14)
+
+Reviewed commit/current HEAD: `d5ee1bc56be643eedde6d7f08a4cd2122bcb1f7d`;
+branch remains `codex/frontend-foundation`. All corrections remain uncommitted.
+The public Sonar API returned all six open new-code issues for pullRequest=1.
+The project-status endpoint confirmed Reliability D (4) and Security C (3).
+
+| Rule | Original location | Correction / gate impact |
+| --- | --- | --- |
+| githubactions:S6505 | `.github/workflows/ci.yml:22` | Disable lifecycle scripts with `npm ci --ignore-scripts`; security vulnerability. |
+| jssecurity:S8707 | `scripts/check-artifact.mjs:10` | Remove the caller-supplied CLI directory; use repository-local dist; security vulnerability. |
+| jssecurity:S8707 | `scripts/check-artifact.mjs:59` | Same CLI input reached HTML reads; fixed by the same root restriction. |
+| javascript:S9382 | `scripts/check-artifact.mjs:69` | Collect independent recursive inventory branches with Promise.all; maintainability only. |
+| javascript:S2871 | `scripts/check-artifact.mjs:78` | Use an explicit localeCompare comparator for both inventories; critical reliability bug responsible for D. |
+| typescript:S6772 | `src/app/App.tsx:16` | Wrap the label text in a span to remove ambiguous JSX spacing; additional low reliability impact. |
+
+The three vulnerabilities contribute to Security C. These six issues affect new
+foundation code/configuration, not imported legacy code, tests or generated output.
+No analysis exclusions, suppressions or Quality Gate changes were made.
+
+Added a CLI regression: even a valid caller-supplied artifact directory is rejected
+rather than read or reported as verified. Internal fixture-directory injection into
+the validator remains available to tests. The production CLI verifies only dist
+relative to its own module, independently of the caller's working directory.
+The one-JS/one-CSS rule, delivery/routing/retry contracts and imported files remain
+unchanged. README installation instructions now match CI's lifecycle-script policy.
+
+Final code checks (Node 24.10.0, npm 11.6.0), each exit 0:
+
+```sh
+npm ci --ignore-scripts --offline
+npm run typecheck
+npm test
+npm run build
+npm run check:artifact
+git diff --check
+```
+
+- Imported tests: 110 passed, 0 failed, 0 skipped.
+- Foundation tests: 14 passed, 0 failed, 0 skipped.
+- Artifact: index.html, .vite/manifest.json, assets/index-DxEaeYWx.js,
+  assets/index-zPYi-qyc.css; exact inventory check PASS.
+- No test/build failures in this correction pass. Initial browser/web-tool access
+  was unavailable; read-only public REST API access succeeded after sandbox DNS
+  escalation. No Sonar login or token was needed.
+- Source hashes stayed unchanged during execution. Subsequent changes were only
+  this evidence append and README command alignment; executable code is identical
+  to the tested-source manifest. Final whitespace and preservation checks passed.
+
+Evidence, raw Sonar issues/gate, separate command logs, tested/final manifests and
+exact patch: `/private/tmp/job-agent-frontend-pr1-sonar/`.
+The earlier foundation evidence above remains historical evidence, not a result
+for this correction. No backend, deployment or provider operations occurred.
+Only new remote Frontend CI and Sonar analysis on the owner's next commit in the
+same PR #1 can establish final Quality Gate success. No remote pass is claimed.

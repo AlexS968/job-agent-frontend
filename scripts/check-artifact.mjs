@@ -62,25 +62,25 @@ export async function checkArtifact(directory) {
   assert.deepEqual(styles, [stylesheet], 'HTML CSS differs from manifest');
 
   async function inventory(relative = '') {
-    const files = [];
-    for (const entry of await readdir(path.join(root, relative), { withFileTypes: true })) {
+    const entries = await readdir(path.join(root, relative), { withFileTypes: true });
+    const files = await Promise.all(entries.map(async (entry) => {
       const name = relative ? `${relative}/${entry.name}` : entry.name;
       assert(!entry.isSymbolicLink(), 'Artifact must not contain symlinks');
-      if (entry.isDirectory()) files.push(...await inventory(name));
-      else {
-        assert(entry.isFile(), 'Unexpected artifact entry');
-        files.push(name);
-      }
-    }
-    return files;
+      if (entry.isDirectory()) return inventory(name);
+      assert(entry.isFile(), 'Unexpected artifact entry');
+      return [name];
+    }));
+    return files.flat();
   }
-  const actual = (await inventory()).sort();
-  assert.deepEqual(actual, [...expected].sort(), 'Missing or unlisted artifact files');
+  const comparePaths = (left, right) => left.localeCompare(right, 'en');
+  const actual = (await inventory()).sort(comparePaths);
+  assert.deepEqual(actual, [...expected].sort(comparePaths), 'Missing or unlisted artifact files');
   return actual;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const files = await checkArtifact(path.resolve(process.argv[2] ?? 'dist'));
+  assert.equal(process.argv.length, 2, 'Artifact directory arguments are not supported');
+  const files = await checkArtifact(fileURLToPath(new URL('../dist/', import.meta.url)));
   console.log(`Artifact contract PASS (${files.length} files)`);
   console.log(files.join('\n'));
 }

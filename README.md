@@ -9,7 +9,7 @@ and a local preview profile; it makes no backend requests and persists no accoun
 Use Node.js **24.10.0** (pinned in `.node-version` and `package.json`).
 
 ```sh
-npm ci
+npm ci --ignore-scripts
 npm run dev
 ```
 
@@ -117,7 +117,7 @@ exact requested version or fails with 404 or 503, and packaged fallback serves
 only its own index and matching assets as a complete set. Delivery implementation is a separate task;
 this PR defines the contract without changing hosting, API routes or CSP.
 
-PR and main-push Actions run the stable **Frontend CI** job: `npm ci`, typecheck,
+PR and main-push Actions run the stable **Frontend CI** job: `npm ci --ignore-scripts`, typecheck,
 all Node tests, build and artifact check. After its first successful remote run,
 the owner adds **Frontend CI** as a required main check. Local results do not prove
 remote CI or browser compatibility. The foundation review precedes screen migration.

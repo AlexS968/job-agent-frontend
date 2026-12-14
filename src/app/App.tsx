@@ -12,7 +12,7 @@ export function App() {
       <header>
         <p className="brand">Job Agent AI</p>
         <label>
-          Preview profile
+          <span>Preview profile</span>
           <select value={profile} onChange={(event) => {
             if (event.target.value === 'DE' || event.target.value === 'AT') {
               setProfile(event.target.value);

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { checkArtifact } from '../scripts/check-artifact.mjs';
 
 async function fixture(t, { manifest, html, extra } = {}) {
@@ -90,4 +92,14 @@ test('requires exactly one manifest stylesheet', async (t) => {
 test('rejects a missing React mount', async (t) => {
   const html = '<script type="module" src="./assets/main.js"></script><link rel="stylesheet" href="./assets/main.css">';
   await assert.rejects(checkArtifact(await fixture(t, { html })), /React mount point/);
+});
+
+test('CLI rejects a caller-supplied artifact directory', async (t) => {
+  const root = await fixture(t);
+  const cli = fileURLToPath(new URL('../scripts/check-artifact.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [cli, root], { encoding: 'utf8' });
+  assert.ifError(result.error);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Artifact directory arguments are not supported/);
+  assert.doesNotMatch(result.stdout, /Artifact contract PASS/);
 });
