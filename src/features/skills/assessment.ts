@@ -33,7 +33,7 @@ function education(value:unknown) {
   if (!fact || typeof fact.type !== 'string' || !['ACADEMIC','VOCATIONAL','OTHER'].includes(fact.type)) return unknown;
   if (fact.level != null && (fact.type !== 'ACADEMIC' || typeof fact.level !== 'string' ||
       !['BACHELOR','MASTER','DOCTORATE'].includes(fact.level))) return unknown;
-  if (fact.field != null && (typeof fact.field !== 'string' || fact.field.length > 160)) return unknown;
+  if (fact.field != null && (typeof fact.field !== 'string' || [...fact.field].length > 160)) return unknown;
   return [fact.type,fact.level,fact.field].filter(Boolean).join(' · ');
 }
 function v2Label(payload:Record<string,unknown>, kind:Kind) {

@@ -67,14 +67,23 @@ export function PageStatus({page, offset, profile, selection}: {page: Page; offs
     {page.pageLimitReached && ' Pagination limit reached; narrow the filters to inspect more matches.'}</>;
 }
 
-function Results({api, profile, selection, onRanked, decide, overrides}: {
+export type VacancyBookmark = {returnId?:number;selection?:Selection;position?:typeof initialPage};
+function Results({api, profile, selection, onRanked, decide, overrides,bookmark,restore}: {
+  bookmark?:VacancyBookmark;restore:boolean;
   api: Pick<ProtectedTransport, 'read'>; profile: Profile; selection: Selection; onRanked: () => void; decide?: Decisions; overrides?:Overrides;
 }) {
-  const [position, setPosition] = useState(initialPage);
+  const [position, setPosition] = useState(()=>restore && bookmark?.selection===selection ? bookmark.position ?? initialPage : initialPage);
+  useLayoutEffect(()=>{
+    if (bookmark) {
+      bookmark.selection=selection;
+      bookmark.position=position;
+    }
+  },[bookmark,selection,position]);
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<ReadState<Page>>({});
   const [visible, setVisible] = useState<{page: Page; offset: number}>();
   const status = useRef<HTMLParagraphElement>(null);
+  const results = useRef<HTMLDivElement>(null);
   const focusPage = useRef(false);
   const {offset, visited} = position;
   const valid = dateRangeValid(selection);
@@ -92,6 +101,13 @@ function Results({api, profile, selection, onRanked, decide, overrides}: {
     });
   }, [api, profile, selection, offset, attempt, valid, onRanked, overrides]);
   useEffect(() => {
+    if (state.data && bookmark?.returnId) {
+      const card = results.current?.querySelector<HTMLElement>('[data-vacancy-id="'+bookmark.returnId+'"]');
+      const section = card?.closest('details');
+      if (section) section.open = true;
+      (card ?? status.current)?.focus();
+      delete bookmark.returnId;
+    }
     if (state.data && focusPage.current) {
       focusPage.current = false;
       status.current?.focus();
@@ -114,7 +130,7 @@ function Results({api, profile, selection, onRanked, decide, overrides}: {
       state.error ? country(profile) + ' vacancies could not be loaded. ' + state.error :
       page ? <PageStatus page={page} offset={offset} profile={profile} selection={selection}/> : 'Loading vacancies…'}</p>
     {state.error && <button type="button" onClick={() => {setState({}); setAttempt(a => a + 1);}}>Retry this read</button>}
-    {visible && <div key={visible.offset} aria-busy={!page && !state.error}>
+    {visible && <div ref={results} key={visible.offset} aria-busy={!page && !state.error}>
       {grouped(visible.page.items, selection.sort).map(({section, items}, index) => {
         const cards = items.map(item => <DecisionCard key={item.vacancyId} item={item} profile={profile} api={api} suspended={!page} service={decide} overrides={overrides}/>);
         if (section === 'BLOCKERS') return <details key={index}><summary>Blockers</summary>{cards}</details>;
@@ -140,8 +156,8 @@ function DecisionCard({item,profile,api,suspended,service,overrides}: {
 const emptySubscription = () => () => {};
 const noRevision = () => 0;
 
-export function Vacancies({storage, profile, api, decisions, overrides}: {storage: Storage; profile: Profile; api: Pick<ProtectedTransport, 'read'>; decisions?: Decisions; overrides?:Overrides}) {
-  const [selection, select] = useState(() => selectionFor('CURRENT', readSort(storage)));
+export function Vacancies({storage, profile, api, decisions, overrides,bookmark}: {bookmark?:VacancyBookmark; storage: Storage; profile: Profile; api: Pick<ProtectedTransport, 'read'>; decisions?: Decisions; overrides?:Overrides}) {
+  const [selection, select] = useState(() => (bookmark?.returnId && bookmark.selection) || selectionFor('CURRENT', readSort(storage)));
   const [ranked, setRanked] = useState(false);
   const markRanked = useRef(() => setRanked(true)).current;
   const [filterOpen, setFilterOpen] = useState(() => !globalThis.matchMedia?.('(max-width:640px)').matches);
@@ -201,7 +217,7 @@ export function Vacancies({storage, profile, api, decisions, overrides}: {storag
     {confirmed > 0 && <p role="status">Decision saved. Earlier decisions remain in history.</p>}
     {decisions && <RecoveryPanel key={profile} service={decisions} overrides={overrides}
       draw={item => <DecisionCard item={item} profile={profile} api={api} suspended={false} service={decisions} overrides={overrides}/>}/>}
-    <Results key={profile + ':' + revision + ':' + (refreshOnSave ? confirmed : 0)}
+    <Results bookmark={bookmark} restore={revision===0 && confirmed===0} key={profile + ':' + revision + ':' + (refreshOnSave ? confirmed : 0)}
       selection={selection} profile={profile} api={api} onRanked={markRanked} decide={decisions} overrides={overrides}/>
   </>;
 }

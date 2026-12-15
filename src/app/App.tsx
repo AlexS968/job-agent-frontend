@@ -1,8 +1,10 @@
+import {createEditor} from '../features/skills/editor/model.ts';
+import type {VacancyBookmark} from '../features/vacancies/Vacancies.tsx';
 import {createSkillsRecovery} from '../features/skills/recovery/coordinator.ts';
 import {createSkillsBookmark} from '../features/skills/api.ts';
 import {Skills} from '../features/skills/Skills.tsx';
 import {createOverrides} from '../features/vacancies/comparison/override.ts';
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import { routes } from './navigation.ts';
 import type { Route } from './navigation.ts';
 import { useApplication } from './context.tsx';
@@ -30,7 +32,12 @@ export function App({storage}: {storage: Storage}) {
   const skillsBookmark = useMemo(() => createSkillsBookmark(),[authority,session.generation]);
   const recovery = useMemo(() => createSkillsRecovery(runtime,overrides),
     [runtime,overrides,session.owner,session.generation,navigation.generation]);
+  const editor = useMemo(()=>createEditor(runtime,recovery.current),[runtime,recovery]);
+  const vacancyBookmark = useMemo<VacancyBookmark>(()=>({}),[authority,session.generation,navigation.profile]);
   const assessment = navigation.route === 'skills' ? runtime.assessment.current() : undefined;
+  useLayoutEffect(()=>{
+    if (assessment) vacancyBookmark.returnId = assessment.returnTo.vacancyId;
+  },[assessment,vacancyBookmark]);
   async function signIn() {
     setActionError('');
     try { window.location.assign(await runtime.signIn()); }
@@ -64,8 +71,8 @@ export function App({storage}: {storage: Storage}) {
         key={session.generation + ':' + session.owner + ':' + navigation.route +
           (navigation.route === 'vacancies' ? '' : ':' + navigation.profile)}>
         <h1 id="screen-heading">{labels[navigation.route]}</h1>
-        {navigation.route === 'vacancies' ? <Vacancies storage={storage} profile={navigation.profile} api={runtime.api} decisions={decisions} overrides={overrides}/> :
-          navigation.route === 'skills' ? <Skills key={navigation.generation} query={navigation.query} target={assessment} bookmark={skillsBookmark}
+        {navigation.route === 'vacancies' ? <Vacancies bookmark={vacancyBookmark} storage={storage} profile={navigation.profile} api={runtime.api} decisions={decisions} overrides={overrides}/> :
+          navigation.route === 'skills' ? <Skills editor={editor} key={navigation.generation} query={navigation.query} target={assessment} bookmark={skillsBookmark}
             api={runtime.api} pending={runtime.pending} recovery={recovery} returnToVacancies={() => runtime.navigation.navigate('vacancies')}/> : <>
         <p className="caveat">This shared-shell candidate is not a production screen migration.</p>
         <p>{labels[navigation.route]} rendering will be connected in {increments[navigation.route]}. No screen data is loaded by this placeholder.</p>
