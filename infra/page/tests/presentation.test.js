@@ -38,6 +38,7 @@ function app(storage = new SessionStore(), owner = "synthetic-owner") {
       read:(url, options, read)=>read(url, {...options,credentials:"same-origin"}),
       write:(url, payload)=>context.fetch(url,{method:"POST",body:payload}), owner:()=>context.sessionOwner}),
     createReadRecovery: () => ({cancel() {}, read() { throw Error("Unexpected read"); }})});
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../lambda/write-validation.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../lambda/app.js"), "utf8"), context);
   context.sessionOwner = JSON.stringify(["https://synthetic-issuer.test", owner]);
   vm.runInContext("config = {feedbackEnabled: true}; feedbackOwner = sessionOwner; sessionEpoch = 'synthetic-session-epoch';", context);

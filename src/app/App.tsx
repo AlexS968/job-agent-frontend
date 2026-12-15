@@ -1,40 +1,49 @@
 import { useState } from 'react';
+import { routes } from './navigation.ts';
+import type { Route } from './navigation.ts';
+import { useApplication } from './context';
 
-type Screen = 'vacancies' | 'skills';
-type Profile = 'DE' | 'AT';
-
+const labels: Record<Route, string> = {vacancies: 'Vacancies', skills: 'Skills', 'source-report': 'Source Report', 'market-analysis': 'Market Analysis'};
+const increments: Record<Route, string> = {vacancies: 'UI-2', skills: 'UI-3', 'source-report': 'UI-4', 'market-analysis': 'UI-4'};
 export function App() {
-  const [screen, setScreen] = useState<Screen>('vacancies');
-  const [profile, setProfile] = useState<Profile>('DE');
-
-  return (
-    <div className="app-shell">
-      <header>
-        <p className="brand">Job Agent AI</p>
-        <label>
-          <span>Preview profile</span>
-          <select value={profile} onChange={(event) => {
-            if (event.target.value === 'DE' || event.target.value === 'AT') {
-              setProfile(event.target.value);
-            }
-          }}>
-            <option value="DE">Germany</option>
-            <option value="AT">Austria</option>
-          </select>
-        </label>
-      </header>
-      <nav aria-label="Application">
-        <button type="button" aria-current={screen === 'vacancies' ? 'page' : undefined}
-          onClick={() => setScreen('vacancies')}>Vacancies</button>
-        <button type="button" aria-current={screen === 'skills' ? 'page' : undefined}
-          onClick={() => setScreen('skills')}>Skills</button>
-      </nav>
-      <main id="main-content">
-        <h1>{screen === 'vacancies' ? 'Vacancies' : 'Skills'}</h1>
-        <p>Frontend foundation preview — {profile === 'DE' ? 'Germany' : 'Austria'}.</p>
-        <p>This screen will be migrated after the foundation review.</p>
-        <p>No account is connected. This preview does not read or save assessments.</p>
-      </main>
+  const {runtime, session, navigation, loading} = useApplication();
+  const [actionError, setActionError] = useState('');
+  const signedIn = session.state === 'active';
+  async function signIn() {
+    setActionError('');
+    try { window.location.assign(await runtime.signIn()); }
+    catch { setActionError('Sign-in is unavailable. Retry without replacing pending requests.'); }
+  }
+  return <main>
+    <header>
+      <div className="brand"><img src="/?asset=brand-icon" width="40" height="40" alt="" /><p>Job Agent AI <span>Vacancy review</span></p></div>
+      {signedIn && <nav id="site-navigation" aria-label="Job Agent">
+        {routes.map(route => <a key={route} href={'#' + route} aria-current={navigation.route === route ? 'page' : undefined}>{labels[route]}</a>)}
+      </nav>}
+      {!signedIn && <button id="signin" type="button" disabled={session.state === 'checking'} onClick={() => void signIn()}>Sign in</button>}
+      {(signedIn || session.logoutUnconfirmed) && <button id="signout" type="button" onClick={() => {
+        setActionError(''); void runtime.session.logout().catch(() => {});
+      }}>{session.logoutUnconfirmed ? 'Retry sign out' : 'Sign out'}</button>}
+    </header>
+    {!signedIn && <section id="welcome"><h1>Your vacancy review, in one place</h1><p>Browse stored opportunities and keep your decisions across web and Telegram.</p></section>}
+    <div id="read-loading" role="status" aria-live="polite" hidden={!loading.active}>
+      <span className="loading-spinner" aria-hidden="true" />{loading.waking ? 'The database is waking up…' : 'Loading data…'}
     </div>
-  );
+    <p id="auth-state" role="status">{actionError || session.message || (session.state === 'checking' ? 'Checking session…' : '')}</p>
+    {loading.returnNotice && <p id="sign-in-return-state" className="caveat" role="status">{loading.returnNotice}</p>}
+    {loading.configError && <p className="warning" role="status">{loading.configError}</p>}
+    {!signedIn && session.state !== 'checking' && <button type="button" onClick={() => { void runtime.session.ensure().catch(() => {}); }}>Retry session check</button>}
+    {signedIn && <>
+      {navigation.route !== 'skills' && <nav id="profiles" aria-label="Evaluation profile">
+        <button type="button" aria-pressed={navigation.profile === 'alex-de'} onClick={() => runtime.navigation.setProfile('alex-de')}>Germany</button>
+        <button type="button" aria-pressed={navigation.profile === 'alex-at'} onClick={() => runtime.navigation.setProfile('alex-at')}>Austria</button>
+      </nav>}
+      <section id={navigation.route + '-outlet'} aria-labelledby="screen-heading"
+        key={session.generation + ':' + navigation.profile + ':' + navigation.route}>
+        <h1 id="screen-heading">{labels[navigation.route]}</h1>
+        <p className="caveat">This shared-shell candidate is not a production screen migration.</p>
+        <p>{labels[navigation.route]} rendering will be connected in {increments[navigation.route]}. No screen data is loaded by this placeholder.</p>
+      </section>
+    </>}
+  </main>;
 }
