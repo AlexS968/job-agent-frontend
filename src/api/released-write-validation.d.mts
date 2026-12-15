@@ -13,3 +13,6 @@ export function validSkillRequest(value: unknown): value is SkillRequest;
 export function requestReasons(value: {reason?: string | null; reasons?: string[]}): string[];
 export function skillCanonical(value: unknown): string;
 export function skillUuid(value: unknown): value is string;
+
+export const decisionReasons: Readonly<Record<DecisionRequest['decision'], readonly string[]>>;
+export function canonicalReasons(decision: DecisionRequest['decision'], values: string[]): string[];

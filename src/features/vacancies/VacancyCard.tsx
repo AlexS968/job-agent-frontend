@@ -1,15 +1,12 @@
 import {useEffect, useState} from 'react';
+import type {ReactNode} from 'react';
+import {choiceLabel, ownerReasons, reasonLabel} from './decisions/contract.ts';
 import type {ProtectedTransport} from '../../api/transport.ts';
 import type {Profile} from '../../app/navigation.ts';
 import {number, readDetails, record, rows, startRead, strings, text} from './api.ts';
 import type {ReadState, RecordValue, Vacancy} from './api.ts';
 import {availability, cardDate, cleanEvidence, comparisonLines, dateDetails, exclusionText, pay, readable, safeLink, salaryNotes, sourceDate} from './presentation.ts';
 
-const decisions: Record<string, string> = {INTERESTED: 'Interested', NOT_INTERESTED: 'Not a fit', NEED_MORE_INFO: 'Needs clarification'};
-const reasons: Record<string, string> = {WORK_COUNTRY_UNCONFIRMED:'Work country', SALARY_UNKNOWN:'Salary', REMOTE_POLICY_UNKNOWN:'Remote terms',
-  ROLE_DETAILS_UNKNOWN:'Role details', OTHER:'Other', ROLE_MISMATCH:'Role mismatch', SENIORITY:'Seniority',
-  LOCATION_OR_WORK_COUNTRY:'Location or work country', REMOTE_POLICY:'Remote policy', SALARY:'Salary', TECH_STACK:'Tech stack',
-  COMPANY_OR_BUSINESS_MODEL:'Company or business model'};
 const unknowns: Record<string, string> = {...salaryNotes, SALARY_UNKNOWN:'Salary', WORK_ELIGIBILITY_UNCONFIRMED:'Work country',
   SOURCE_COUNTRY_UNRESOLVED:'Work country', CONFLICTING_COUNTRY_ELIGIBILITY:'Conflicting work-country terms',
   REMOTE_POLICY_UNKNOWN:'Remote terms', ROLE_NOT_ESTABLISHED:'Role details', ROLE_CANDIDATE_UNCERTAIN:'Role details', CONTRACT_UNKNOWN:'Contract'};
@@ -135,14 +132,14 @@ function DetailsRead({item, profile, api, onCurrent}: {
 
 export function CardSummary({item, profile}: {item: Vacancy; profile: Profile}) {
   const facts = record(item.sourceFacts), explanation = record(item.explanation);
-  const storedReasons = Array.isArray(item.ownerReasons) ? strings(item.ownerReasons) : [text(item.ownerReason)].filter(Boolean);
-  const decision = decisions[text(item.ownerDecision)] ?? 'No saved decision';
+  const storedReasons = ownerReasons(item);
+  const decision = item.ownerDecision ? choiceLabel(item.ownerDecision) : 'No saved decision';
   const posting = safeLink(item.url);
   const location = cleanEvidence(item.advertisedLocation || item.location) || directions[text(item.advertisedDirection)] || 'Location not established';
   const arrangement = arrangements[text(item.workingArrangement)] || text(facts.arrangement) || 'Arrangement not established';
   const toCheck = [...new Set(strings(item.unknowns).map(code => unknowns[code] ?? 'Other condition'))];
   return <>
-    <p className="decision-badge">{decision}{storedReasons.length ? ': ' + storedReasons.map(code => reasons[code] ?? 'Other condition').join(' · ') : ''} · {country(profile)}
+    <p className="decision-badge">{decision}{storedReasons.length ? ': ' + storedReasons.map(reasonLabel).join(' · ') : ''} · {country(profile)}
       {item.cohort === 'HISTORICAL' && ' · Historical observation'}{item.earlierDecisionContext === true && ' · Earlier version of this vacancy or profile'}</p>
     <h3>{posting ? <a href={posting} target="_blank" rel="noopener noreferrer">{item.title}</a> : item.title}</h3>
     <p className="employer">{text(item.employer) || 'Employer not established'} (source claim) · {sources[text(item.source)] ?? 'Stored source'}</p>
@@ -158,10 +155,13 @@ export function CardSummary({item, profile}: {item: Vacancy; profile: Profile}) 
   </>;
 }
 
-export function VacancyCard({item, profile, api, suspended}: {
+export function VacancyCard({item, profile, api, suspended, decision, decorate = value => value}: {
   item: Vacancy; profile: Profile; api: Pick<ProtectedTransport, 'read'>; suspended: boolean;
+  decision?: (item: Vacancy) => ReactNode; decorate?: (item: Vacancy) => Vacancy;
 }) {
-  const [card, setCard] = useState(item);
+  const [refreshed, setCard] = useState<Vacancy>();
+  const card = decorate(refreshed ?? item);
+  const [decisionOpen, openDecision] = useState(false);
   const [opened, setOpened] = useState<Vacancy | null>(null);
   const application = safeLink(card.applicationUrl);
   const needsRead = Boolean(card.skillsExclusion || card.detailsAvailable ||
@@ -173,6 +173,8 @@ export function VacancyCard({item, profile, api, suspended}: {
       {opened && !suspended && (needsRead ? <DetailsRead item={opened} profile={profile} api={api} onCurrent={setCard}/> :
         <DetailContent result={{item: opened, updated: false, reason: null}}/>)}
     </details>
+    {decision && !suspended && <details onToggle={event => { if (event.target === event.currentTarget) openDecision(event.currentTarget.open); }}>
+      <summary>Decide</summary>{decisionOpen && decision(card)}</details>}
     {application && <a href={application} target="_blank" rel="noopener noreferrer">Apply on the advertised application site</a>}
     {!safeLink(card.url) && <p>Posting link is unavailable in the saved evidence.</p>}
   </article>;

@@ -178,7 +178,8 @@ test('actual shared transport reads through current profile without touching ret
 });
 
 test('actual React card and detail render stored facts, safe links, evidence and explicit zero', async t => {
-  const urls = ['features/vacancies/VacancyCard.tsx', 'features/vacancies/Vacancies.tsx']
+  const urls = ['features/vacancies/VacancyCard.tsx', 'features/vacancies/Vacancies.tsx',
+    'features/vacancies/decisions/DecisionEditor.tsx', 'features/vacancies/decisions/RecoveryPanel.tsx']
     .map(name => new URL('../../src/' + name, import.meta.url));
   const sources = new Map(await Promise.all(urls.map(async url => {
     const filename = fileURLToPath(url);

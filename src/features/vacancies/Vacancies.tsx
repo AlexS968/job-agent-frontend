@@ -1,4 +1,4 @@
-import {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
 import type {Profile} from '../../app/navigation.ts';
 import type {ProtectedTransport} from '../../api/transport.ts';
 import {decodePage, record, rows, startRead, text} from './api.ts';
@@ -7,6 +7,11 @@ import {grouped, sections} from './presentation.ts';
 import {changeFilter, collections, controls, dateRangeValid, filterKeys, initialPage, listUrl, nextPage, previousPage, readSort, saveSort, selectionFor} from './selection.ts';
 import type {Collection, Filter, Selection} from './selection.ts';
 import {listenForDateCommit} from './dateCommit.ts';
+import type {Decisions} from './decisions/coordinator.ts';
+import {decisionAffectsList, reviewContext} from './decisions/contract.ts';
+import {DecisionEditor} from './decisions/DecisionEditor.tsx';
+import {RecoveryPanel} from './decisions/RecoveryPanel.tsx';
+import type {Vacancy} from './api.ts';
 import {country, VacancyCard} from './VacancyCard.tsx';
 
 const scopes: Record<Collection, string> = {CURRENT: 'All current observations', HISTORICAL: 'All historical observations', DECISIONS: 'All saved decisions'};
@@ -61,8 +66,8 @@ export function PageStatus({page, offset, profile, selection}: {page: Page; offs
     {page.pageLimitReached && ' Pagination limit reached; narrow the filters to inspect more matches.'}</>;
 }
 
-function Results({api, profile, selection, onRanked}: {
-  api: Pick<ProtectedTransport, 'read'>; profile: Profile; selection: Selection; onRanked: () => void;
+function Results({api, profile, selection, onRanked, decide}: {
+  api: Pick<ProtectedTransport, 'read'>; profile: Profile; selection: Selection; onRanked: () => void; decide?: Decisions;
 }) {
   const [position, setPosition] = useState(initialPage);
   const [attempt, setAttempt] = useState(0);
@@ -108,7 +113,7 @@ function Results({api, profile, selection, onRanked}: {
     {state.error && <button type="button" onClick={() => {setState({}); setAttempt(a => a + 1);}}>Retry this read</button>}
     {visible && <div key={visible.offset} aria-busy={!page && !state.error}>
       {grouped(visible.page.items, selection.sort).map(({section, items}, index) => {
-        const cards = items.map(item => <VacancyCard key={item.vacancyId} item={item} profile={profile} api={api} suspended={!page}/>);
+        const cards = items.map(item => <DecisionCard key={item.vacancyId} item={item} profile={profile} api={api} suspended={!page} service={decide}/>);
         if (section === 'BLOCKERS') return <details key={index}><summary>Blockers</summary>{cards}</details>;
         return section ? <section key={index}><h2>{sections[section]}</h2>{cards}</section> : <div key={index}>{cards}</div>;
       })}
@@ -122,7 +127,17 @@ function Results({api, profile, selection, onRanked}: {
   </>;
 }
 
-export function Vacancies({storage, profile, api}: {storage: Storage; profile: Profile; api: Pick<ProtectedTransport, 'read'>}) {
+function DecisionCard({item,profile,api,suspended,service}: {
+  item:Vacancy; profile:Profile; api:Pick<ProtectedTransport,'read'>; suspended:boolean; service?:Decisions;
+}) {
+  return <VacancyCard item={item} profile={profile} api={api} suspended={suspended} decorate={service?.card}
+    decision={service ? current => <DecisionEditor key={reviewContext(current.reviewContext)?.hash} item={current} service={service}/> : undefined}/>;
+}
+
+const emptySubscription = () => () => {};
+const noRevision = () => 0;
+
+export function Vacancies({storage, profile, api, decisions}: {storage: Storage; profile: Profile; api: Pick<ProtectedTransport, 'read'>; decisions?: Decisions}) {
   const [selection, select] = useState(() => selectionFor('CURRENT', readSort(storage)));
   const [ranked, setRanked] = useState(false);
   const markRanked = useRef(() => setRanked(true)).current;
@@ -136,6 +151,9 @@ export function Vacancies({storage, profile, api}: {storage: Storage; profile: P
     narrow.addEventListener('change', resize);
     return () => narrow.removeEventListener('change', resize);
   }, []);
+  useSyncExternalStore(decisions?.subscribe ?? emptySubscription, decisions?.getSnapshot ?? noRevision, decisions?.getSnapshot ?? noRevision);
+  const confirmed = decisions?.saveRevision() ?? 0;
+  const refreshOnSave = decisionAffectsList(selection);
   const displayedSort = selection.sort === 'DEFAULT' && ranked ? 'SKILL_MATCH' : selection.sort;
   function change(key: Filter, value: string, persist = true) {
     if (key === 'sort' && persist) saveSort(storage, value);
@@ -177,6 +195,10 @@ export function Vacancies({storage, profile, api}: {storage: Storage; profile: P
       </details>
     </details>
     <p className="caveat">Facts are source claims and may be unverified. Advertised location is not permission to work. Details retains evidence and uncertainty.</p>
-    <Results key={profile + ':' + revision} selection={selection} profile={profile} api={api} onRanked={markRanked}/>
+    {confirmed > 0 && <p role="status">Decision saved. Earlier decisions remain in history.</p>}
+    {decisions && <RecoveryPanel key={profile} service={decisions}
+      draw={item => <DecisionCard item={item} profile={profile} api={api} suspended={false} service={decisions}/>}/>}
+    <Results key={profile + ':' + revision + ':' + (refreshOnSave ? confirmed : 0)}
+      selection={selection} profile={profile} api={api} onRanked={markRanked} decide={decisions}/>
   </>;
 }

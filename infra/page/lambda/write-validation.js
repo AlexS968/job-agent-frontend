@@ -9,13 +9,13 @@ function exactKeys(value, expected) {
   const keys = Object.keys(value);
   return keys.length === expected.length && expected.every(key => Object.hasOwn(value, key));
 }
-const decisionReasons = {
-  INTERESTED: [],
-  NOT_INTERESTED: ["ROLE_MISMATCH", "SENIORITY", "LOCATION_OR_WORK_COUNTRY", "REMOTE_POLICY",
-    "SALARY", "TECH_STACK", "COMPANY_OR_BUSINESS_MODEL", "OTHER"],
-  NEED_MORE_INFO: ["WORK_COUNTRY_UNCONFIRMED", "SALARY_UNKNOWN", "REMOTE_POLICY_UNKNOWN",
-    "ROLE_DETAILS_UNKNOWN", "OTHER"]
-};
+const decisionReasons = Object.freeze({
+  INTERESTED: Object.freeze([]),
+  NOT_INTERESTED: Object.freeze(["ROLE_MISMATCH", "SENIORITY", "LOCATION_OR_WORK_COUNTRY", "REMOTE_POLICY",
+    "SALARY", "TECH_STACK", "COMPANY_OR_BUSINESS_MODEL", "OTHER"]),
+  NEED_MORE_INFO: Object.freeze(["WORK_COUNTRY_UNCONFIRMED", "SALARY_UNKNOWN", "REMOTE_POLICY_UNKNOWN",
+    "ROLE_DETAILS_UNKNOWN", "OTHER"])
+});
 function requestReasons(value) {
   return Object.hasOwn(value, "reasons") ? value.reasons : (value.reason ? [value.reason] : []);
 }
@@ -74,4 +74,4 @@ function validSkillRequest(data) {
     && JSON.stringify(p.from)===JSON.stringify([...p.from].sort(canonicalCompare));
 }
 
-if (typeof module !== "undefined") module.exports = {validPendingDecision, validSkillRequest, requestReasons, skillCanonical, skillUuid};
+if (typeof module !== "undefined") module.exports = {decisionReasons, canonicalReasons, validPendingDecision, validSkillRequest, requestReasons, skillCanonical, skillUuid};
