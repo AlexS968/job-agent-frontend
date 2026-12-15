@@ -1,3 +1,6 @@
+import {runRead} from '../../api/read-lifecycle.ts';
+import type {ReadState} from '../../api/read-lifecycle.ts';
+export type {ReadState} from '../../api/read-lifecycle.ts';
 import type { ProtectedTransport } from '../../api/transport.ts';
 import type { Profile } from '../../app/navigation.ts';
 import {comparisonContext, positiveId} from './comparison/evidence.ts';
@@ -119,14 +122,6 @@ export function readError(error: unknown, details = false) {
   return error instanceof Error ? error.message : 'Vacancies could not be loaded. Please retry later.';
 }
 
-export type ReadState<T> = {data?: T; error?: string};
 export function startRead<T>(request: (signal: AbortSignal) => Promise<T>, publish: (state: ReadState<T>) => void, details = false) {
-  const controller = new AbortController();
-  let current = true;
-  void request(controller.signal).then(data => {
-    if (current && !controller.signal.aborted) publish({data});
-  }).catch(error => {
-    if (current && !controller.signal.aborted) publish({error: readError(error, details)});
-  });
-  return () => { current = false; controller.abort(); };
+  return runRead(request,publish,error => readError(error,details));
 }
