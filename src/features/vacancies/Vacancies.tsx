@@ -1,3 +1,4 @@
+import type {Overrides} from './comparison/override.ts';
 import {useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react';
 import type {Profile} from '../../app/navigation.ts';
 import type {ProtectedTransport} from '../../api/transport.ts';
@@ -66,8 +67,8 @@ export function PageStatus({page, offset, profile, selection}: {page: Page; offs
     {page.pageLimitReached && ' Pagination limit reached; narrow the filters to inspect more matches.'}</>;
 }
 
-function Results({api, profile, selection, onRanked, decide}: {
-  api: Pick<ProtectedTransport, 'read'>; profile: Profile; selection: Selection; onRanked: () => void; decide?: Decisions;
+function Results({api, profile, selection, onRanked, decide, overrides}: {
+  api: Pick<ProtectedTransport, 'read'>; profile: Profile; selection: Selection; onRanked: () => void; decide?: Decisions; overrides?:Overrides;
 }) {
   const [position, setPosition] = useState(initialPage);
   const [attempt, setAttempt] = useState(0);
@@ -79,15 +80,17 @@ function Results({api, profile, selection, onRanked, decide}: {
   const valid = dateRangeValid(selection);
   useEffect(() => {
     if (!valid) return;
+    const ticket = overrides?.beginRead() ?? 0;
     return startRead(signal => api.read(listUrl(profile, selection, offset),
       body => decodePage(body, profile, selection.skills, offset), signal), next => {
       setState(next);
       if (next.data) {
+        next.data.items.forEach(item => overrides?.observe(item,profile,ticket));
         setVisible({page: next.data, offset});
         if (next.data.items.some(item => record(item.comparison).formulaVersion === 'v2.0')) onRanked();
       }
     });
-  }, [api, profile, selection, offset, attempt, valid, onRanked]);
+  }, [api, profile, selection, offset, attempt, valid, onRanked, overrides]);
   useEffect(() => {
     if (state.data && focusPage.current) {
       focusPage.current = false;
@@ -113,7 +116,7 @@ function Results({api, profile, selection, onRanked, decide}: {
     {state.error && <button type="button" onClick={() => {setState({}); setAttempt(a => a + 1);}}>Retry this read</button>}
     {visible && <div key={visible.offset} aria-busy={!page && !state.error}>
       {grouped(visible.page.items, selection.sort).map(({section, items}, index) => {
-        const cards = items.map(item => <DecisionCard key={item.vacancyId} item={item} profile={profile} api={api} suspended={!page} service={decide}/>);
+        const cards = items.map(item => <DecisionCard key={item.vacancyId} item={item} profile={profile} api={api} suspended={!page} service={decide} overrides={overrides}/>);
         if (section === 'BLOCKERS') return <details key={index}><summary>Blockers</summary>{cards}</details>;
         return section ? <section key={index}><h2>{sections[section]}</h2>{cards}</section> : <div key={index}>{cards}</div>;
       })}
@@ -127,17 +130,17 @@ function Results({api, profile, selection, onRanked, decide}: {
   </>;
 }
 
-function DecisionCard({item,profile,api,suspended,service}: {
-  item:Vacancy; profile:Profile; api:Pick<ProtectedTransport,'read'>; suspended:boolean; service?:Decisions;
+function DecisionCard({item,profile,api,suspended,service,overrides}: {
+  item:Vacancy; profile:Profile; api:Pick<ProtectedTransport,'read'>; suspended:boolean; service?:Decisions; overrides?:Overrides;
 }) {
-  return <VacancyCard item={item} profile={profile} api={api} suspended={suspended} decorate={service?.card}
+  return <VacancyCard item={item} profile={profile} api={api} suspended={suspended} overrides={overrides} decorate={service?.card}
     decision={service ? current => <DecisionEditor key={reviewContext(current.reviewContext)?.hash} item={current} service={service}/> : undefined}/>;
 }
 
 const emptySubscription = () => () => {};
 const noRevision = () => 0;
 
-export function Vacancies({storage, profile, api, decisions}: {storage: Storage; profile: Profile; api: Pick<ProtectedTransport, 'read'>; decisions?: Decisions}) {
+export function Vacancies({storage, profile, api, decisions, overrides}: {storage: Storage; profile: Profile; api: Pick<ProtectedTransport, 'read'>; decisions?: Decisions; overrides?:Overrides}) {
   const [selection, select] = useState(() => selectionFor('CURRENT', readSort(storage)));
   const [ranked, setRanked] = useState(false);
   const markRanked = useRef(() => setRanked(true)).current;
@@ -196,9 +199,9 @@ export function Vacancies({storage, profile, api, decisions}: {storage: Storage;
     </details>
     <p className="caveat">Facts are source claims and may be unverified. Advertised location is not permission to work. Details retains evidence and uncertainty.</p>
     {confirmed > 0 && <p role="status">Decision saved. Earlier decisions remain in history.</p>}
-    {decisions && <RecoveryPanel key={profile} service={decisions}
-      draw={item => <DecisionCard item={item} profile={profile} api={api} suspended={false} service={decisions}/>}/>}
+    {decisions && <RecoveryPanel key={profile} service={decisions} overrides={overrides}
+      draw={item => <DecisionCard item={item} profile={profile} api={api} suspended={false} service={decisions} overrides={overrides}/>}/>}
     <Results key={profile + ':' + revision + ':' + (refreshOnSave ? confirmed : 0)}
-      selection={selection} profile={profile} api={api} onRanked={markRanked} decide={decisions}/>
+      selection={selection} profile={profile} api={api} onRanked={markRanked} decide={decisions} overrides={overrides}/>
   </>;
 }

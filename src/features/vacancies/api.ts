@@ -1,5 +1,6 @@
 import type { ProtectedTransport } from '../../api/transport.ts';
 import type { Profile } from '../../app/navigation.ts';
+import {comparisonContext, positiveId} from './comparison/evidence.ts';
 
 export type RecordValue = Record<string, unknown>;
 export const record = (value: unknown): RecordValue =>
@@ -57,41 +58,51 @@ function decodeExact(value: unknown, profile: Profile, id: number) {
   return item;
 }
 
-export function evidenceIdentity(item: Vacancy) {
-  const exclusion = record(item.skillsExclusion);
-  const id = exclusion.calculationId;
-  return typeof id === 'string' && /^[1-9][0-9]{0,15}$/.test(id) && BigInt(id) <= BigInt(Number.MAX_SAFE_INTEGER) ? id : undefined;
+export function readSkillsCard(api: Pick<ProtectedTransport,'read'>, profile:Profile, vacancyId:number, sourceId:number,
+                              offset:number, signal:AbortSignal, expected?:string) {
+  const query = new URLSearchParams({profile,view:'skills',action:'card',vacancyId:String(vacancyId),
+    sourceId:String(sourceId),offset:String(offset),limit:'20'});
+  if (expected) query.set('expectedCalculationId',expected);
+  return api.read('/vacancies?' + query, value => {
+    const body = record(value);
+    if (typeof body.state !== 'string' || (expected && (body.expectedCalculationId !== expected ||
+        !['UNCHANGED','UPDATED'].includes(text(body.reasonContext)))) ||
+        body.scope !== profile || body.action !== 'card' || body.offset !== offset) {
+      throw new EvidenceResponseError('Skills evidence response is inconsistent. Refresh comparison.');
+    }
+    const items = body.items;
+    const next = body.nextOffset;
+    if ((body.state === 'CURRENT' && (!Array.isArray(items) || items.length > 20)) ||
+        (next != null && (!count(next) || !Array.isArray(items) || !items.length || next !== offset + items.length))) {
+      throw new EvidenceResponseError('Skills evidence response is inconsistent. Refresh comparison.');
+    }
+    if (typeof next === 'number' && next > 1024) return {...body,nextOffset:null,pageTruncated:true};
+    return body;
+  },signal);
 }
+export class EvidenceResponseError extends Error {}
 
 export async function readDetails(api: Pick<ProtectedTransport, 'read'>, profile: Profile, item: Vacancy, signal: AbortSignal, offset = 0) {
   const decode = (value: unknown) => decodeExact(value, profile, item.vacancyId);
-  const expected = evidenceIdentity(item);
-  const original = record(item.skillsExclusion);
-  const full = await api.read(exactCard(profile, item.vacancyId, expected), decode, signal);
-  const current = record(full.skillsExclusion);
+  const original = comparisonContext(item);
+  const full = await api.read(exactCard(profile, item.vacancyId, original.expected), decode, signal);
+  const current = comparisonContext(full);
   const review = (card: Vacancy) => record(card.reviewContext).hash;
-  const sourceChanged = original.sourceId != null && original.sourceId !== current.sourceId;
-  if (review(item) !== review(full) || sourceChanged) return {item: full, updated: true, reason: null};
-  if (!expected || original.sourceId == null) return {item: full, updated: record(full.comparison).reasonContext === 'UPDATED', reason: null};
-  const query = new URLSearchParams({profile, view: 'skills', action: 'card', vacancyId: String(item.vacancyId),
-    sourceId: String(original.sourceId), expectedCalculationId: expected, offset: String(offset), limit: '20'});
-  signal.throwIfAborted();
-  const reason = await api.read('/vacancies?' + query, value => {
-    const body = record(value);
-    if (typeof body.state !== 'string' || body.expectedCalculationId !== expected ||
-        !['UNCHANGED', 'UPDATED'].includes(text(body.reasonContext))) throw new Error('Invalid Skills evidence response.');
-    if (body.nextOffset != null && (!count(body.nextOffset) || body.nextOffset <= offset ||
-        body.nextOffset > 1024 || !Array.isArray(body.items) || body.items.length === 0)) throw new Error('Invalid Skills evidence continuation.');
-    return body;
-  }, signal);
-  if ((offset > 0 && reason.reasonContext === 'UPDATED' && reason.identity !== expected) || reason.state === 'CONTEXT_CHANGED' || (reason.sourceId != null && reason.sourceId !== current.sourceId) ||
-      (reason.sourceRevision != null && reason.sourceRevision !== current.sourceRevision) ||
-      (reason.state === 'CURRENT' && reason.identity !== evidenceIdentity(full))) {
-    signal.throwIfAborted();
-    const refreshed = await api.read(exactCard(profile, item.vacancyId), decode, signal);
-    return {item: refreshed, updated: true, reason: null};
+  if (review(item) !== review(full) || (original.sourceId != null && original.sourceId !== current.sourceId)) {
+    return {item:full,updated:true,reason:null};
   }
-  return {item: full, updated: reason.reasonContext === 'UPDATED' || record(full.comparison).reasonContext === 'UPDATED', reason};
+  if (!positiveId(current.sourceId)) return {item:full,updated:false,reason:null};
+  const expected = original.expected ?? current.expected;
+  signal.throwIfAborted();
+  const reason = await readSkillsCard(api,profile,item.vacancyId,current.sourceId,offset,signal,expected);
+  if (reason.state === 'CONTEXT_CHANGED' || (reason.sourceId != null && reason.sourceId !== current.sourceId) ||
+      (reason.sourceRevision != null && current.sourceRevision != null && reason.sourceRevision !== current.sourceRevision) ||
+      (reason.state === 'CURRENT' && reason.identity !== current.identity)) {
+    signal.throwIfAborted();
+    const refreshed = await api.read(exactCard(profile,item.vacancyId),decode,signal);
+    return {item:refreshed,updated:true,reason:null};
+  }
+  return {item:full,updated:reason.reasonContext === 'UPDATED' || record(full.comparison).reasonContext === 'UPDATED',reason};
 }
 
 export function readError(error: unknown, details = false) {

@@ -1,10 +1,16 @@
-import {useEffect, useState} from 'react';
+import {useLayoutEffect, useState, useSyncExternalStore} from 'react';
 import type {ReactNode} from 'react';
+import {ComparisonEvidence} from './comparison/Comparison.tsx';
+import {comparisonContext} from './comparison/evidence.ts';
+import type {Evidence} from './comparison/evidence.ts';
+import {detailsFailure,staleCard,transitionDetails} from './comparison/details.ts';
+import type {DetailResult} from './comparison/details.ts';
+import type {Overrides} from './comparison/override.ts';
 import {choiceLabel, ownerReasons, reasonLabel} from './decisions/contract.ts';
 import type {ProtectedTransport} from '../../api/transport.ts';
 import type {Profile} from '../../app/navigation.ts';
-import {number, readDetails, record, rows, startRead, strings, text} from './api.ts';
-import type {ReadState, RecordValue, Vacancy} from './api.ts';
+import {readDetails, record, rows, startRead, strings, text} from './api.ts';
+import type {ReadState, Vacancy} from './api.ts';
 import {availability, cardDate, cleanEvidence, comparisonLines, dateDetails, exclusionText, pay, readable, safeLink, salaryNotes, sourceDate} from './presentation.ts';
 
 const unknowns: Record<string, string> = {...salaryNotes, SALARY_UNKNOWN:'Salary', WORK_ELIGIBILITY_UNCONFIRMED:'Work country',
@@ -47,35 +53,15 @@ function EvidenceFacts({item}: {item: Vacancy}) {
   ]}/>;
 }
 
-function ExclusionEvidence({reason}: {reason: RecordValue}) {
-  if (reason.state !== 'CURRENT') return <Lines values={comparisonLines(reason)}/>;
-  const blockers = rows(reason.items).filter(group => group.importance === 'REQUIRED' && group.eligibility === 'BLOCKER');
-  return <section aria-label="Mandatory Skills evidence">
-    {blockers.map((group, index) => <div className="comparison-entry" key={index}>
-      <p>{rows(group.alternatives).map(option => text(option.name)).join(' or ')} · Required · Blocker</p>
-      {rows(group.alternatives).map((option, i) => {
-        const id = text(option.id);
-        const fact = record(group.assessed)[id];
-        const assessment = fact == null ? 'Not assessed' : typeof fact === 'object' ?
-          Object.values(record(fact)).filter(value => value != null && typeof value !== 'object').map(String).join(' · ') :
-          String(fact);
-        return <Lines key={i} values={['Your assessment: ' + assessment +
-          ' · Target ' + (number(option.target) ?? 'unknown') + ' · Eligibility floor ' + (number(option.floor) ?? 'unknown'),
-          readable(record(group.qualificationReasons)[id]), ...rows(option.evidence).map(quote => text(quote.text)), ...strings(option.notes)]}/>;
-      })}
-    </div>)}
-  </section>;
-}
-
-type DetailResult = Awaited<ReturnType<typeof readDetails>>;
-export function DetailContent({result}: {result: DetailResult}) {
+export function DetailContent({result, evidence, service, showEvidence = true}: {
+  result:DetailResult; evidence?:Evidence; service?:Overrides; showEvidence?:boolean;
+}) {
   const {item, updated, reason} = result;
   const explanation = record(item.explanation), dates = record(item.dateFacts);
   return <>
     {updated && <p role="status">Vacancy or Skills context updated. These details describe the current observation, not the earlier exclusion reason.</p>}
-    <Lines values={[exclusionText(reason?.skillsExclusion ?? item.skillsExclusion), ...comparisonLines(item.comparison)]}/>
-    {reason && (record(reason.skillsExclusion).excluded === true || record(item.skillsExclusion).excluded === true) &&
-      <ExclusionEvidence reason={reason}/>}
+    <Lines values={[exclusionText(reason?.skillsExclusion ?? item.skillsExclusion), ...comparisonLines(reason ?? item.comparison)]}/>
+    {showEvidence && reason && <ComparisonEvidence item={item} reason={reason} evidence={evidence} service={service}/>}
     <Lines values={[explanation.assessment, explanation.relevance, explanation.countryEvidence,
       ...strings(explanation.exclusions), ...strings(explanation.questions), explanation.nextAction].map(cleanEvidence)}/>
     <p>Facts are source claims and may be unverified. Advertised location and worldwide remote scope do not establish personal work authorization.</p>
@@ -97,36 +83,77 @@ export function DetailContent({result}: {result: DetailResult}) {
   </>;
 }
 
-function DetailsRead({item, profile, api, onCurrent}: {
-  item: Vacancy; profile: Profile; api: Pick<ProtectedTransport, 'read'>; onCurrent: (item: Vacancy) => void;
+type Mark = ReturnType<Overrides['mark']>;
+type DetailsState = {result:DetailResult; evidence?:Evidence; stamp?:number};
+function DetailsRead({item, profile, api, onCurrent, service, mark}: {
+  item: Vacancy; profile: Profile; api: Pick<ProtectedTransport, 'read'>;
+  onCurrent: (item: Vacancy) => void; service?:Overrides; mark:Mark;
 }) {
-  const [request, setRequest] = useState({offset: 0, attempt: 0});
-  const [state, setState] = useState<ReadState<DetailResult>>({});
-  const [result, setResult] = useState<DetailResult>();
-  const {offset, attempt} = request;
-  useEffect(() => startRead(signal => readDetails(api, profile, item, signal, offset), next => {
-    setState(next);
-    if (!next.data) return;
-    const incoming = next.data;
-    const reason = incoming.reason;
-    setResult(previous => {
-      if (!offset || incoming.updated || !reason || !previous?.reason ||
-          previous.reason.identity !== reason.identity) return incoming;
-      return {...incoming, reason: {...reason, items: [...rows(previous.reason.items), ...rows(reason.items)]}};
-    });
-    if (incoming.updated) onCurrent(incoming.item);
-  }, true), [api, profile, item, onCurrent, offset, attempt]);
-  function read(nextOffset: number) {
-    setState({});
-    setRequest(previous => ({offset: nextOffset, attempt: previous.attempt + 1}));
+  const [request, setRequest] = useState({offset:0,attempt:0,base:undefined as Evidence|undefined,anchor:item});
+  const [state,setState] = useState<ReadState<DetailResult>>({});
+  const [result,setResult] = useState<DetailsState>();
+  const [invalid,setInvalid] = useState(false);
+  const [refreshFrom,setRefreshFrom] = useState(item);
+  const {offset,attempt,base,anchor} = request;
+  const source = comparisonContext(anchor).sourceId;
+
+  useLayoutEffect(() => {
+    const ticket = service?.beginRead() ?? 0;
+    const captured = service?.mark(item.vacancyId,source)?.stamp;
+    return startRead(async signal => {
+      try { return {incoming:await readDetails(api,profile,anchor,signal,offset)}; }
+      catch (error) { return {failure:detailsFailure(error)}; }
+    }, next => {
+      if (captured !== service?.mark(item.vacancyId,source)?.stamp) return;
+      const response = next.data;
+      if (!response) return;
+      if (response.failure) {
+        const {hide,reason,message} = response.failure;
+        if (hide) {setResult(undefined);onCurrent(staleCard(anchor));}
+        setInvalid(reason === 'malformed');
+        setState({error:message});
+        return;
+      }
+      const incoming = response.incoming;
+      setState({data:incoming});
+      const transition = transitionDetails(incoming,profile,offset,base);
+      if (transition.kind === 'invalidated') {
+        setInvalid(true);setResult(undefined);setRefreshFrom(transition.anchor);onCurrent(transition.card);return;
+      }
+      if (service && !service.observe(transition.card,profile,ticket)) {
+        setInvalid(true);setResult(undefined);return;
+      }
+      const stamp = service?.mark(item.vacancyId,comparisonContext(transition.card).sourceId)?.stamp;
+      setInvalid(false);setRefreshFrom(transition.anchor);
+      setResult({result:incoming,evidence:transition.evidence,stamp});
+      if (incoming.updated || captured !== undefined || incoming.reason) onCurrent(transition.card);
+    },true);
+  },[api,profile,item,onCurrent,service,source,offset,attempt,base,anchor]);
+
+  function read(nextOffset:number, previous?:Evidence) {
+    setState({});setRequest(current => ({offset:nextOffset,attempt:current.attempt+1,base:previous,anchor:refreshFrom}));
   }
-  const next = number(result?.reason?.nextOffset);
+  const visible = result && result.stamp === mark?.stamp && !invalid ? result : undefined;
+  return <DetailsView visible={visible} loading={!state.error && !state.data}
+    conflict={invalid || Boolean(mark && result?.stamp !== mark.stamp && !state.error)} error={state.error}
+    locked={mark?.status === 'submitting'} service={service}
+    refresh={() => read(0)} retry={() => visible ? read(offset,base) : read(0)} more={offset => read(offset,visible?.evidence)}/>;
+}
+
+export function DetailsView({visible,loading,conflict,error,locked,service,refresh,retry,more}: {
+  visible?:DetailsState;loading:boolean;conflict:boolean;error?:string;locked?:boolean;service?:Overrides;
+  refresh:()=>void;retry:()=>void;more:(offset:number)=>void;
+}) {
+  const valid = conflict ? undefined : visible;
+  const next = valid?.evidence?.next;
   return <>
-    {result && state.data && <DetailContent result={result}/>}
-    {state.error && <><p role="status">{state.error}</p><button type="button" onClick={() => read(offset)}>Retry details</button></>}
-    {!state.data && !state.error && <p role="status">Loading stored details…</p>}
-    {state.data && next !== null && <button type="button" onClick={() => read(next)}>More Skills evidence</button>}
-    {result?.updated && !result.reason && <p>Close and reopen Details to read evidence for the refreshed card.</p>}
+    {valid && <DetailContent result={valid.result} evidence={valid.evidence} service={service}/>}
+    {conflict && <p role="status">Comparison context changed or is pending. Refresh comparison before using evidence.</p>}
+    {error && <p role="status">{error}</p>}
+    {loading && !conflict && <p role="status">{valid ? 'Loading more Skills evidence…' : 'Loading stored details…'}</p>}
+    {conflict ? <button type="button" disabled={locked} onClick={refresh}>Refresh comparison</button> :
+      error ? <button type="button" onClick={retry}>Retry details</button> :
+      next != null ? <button type="button" disabled={loading} onClick={() => more(next)}>More Skills evidence</button> : null}
   </>;
 }
 
@@ -155,22 +182,28 @@ export function CardSummary({item, profile}: {item: Vacancy; profile: Profile}) 
   </>;
 }
 
-export function VacancyCard({item, profile, api, suspended, decision, decorate = value => value}: {
+export function VacancyCard({item, profile, api, suspended, decision, decorate = value => value, overrides}: {
   item: Vacancy; profile: Profile; api: Pick<ProtectedTransport, 'read'>; suspended: boolean;
-  decision?: (item: Vacancy) => ReactNode; decorate?: (item: Vacancy) => Vacancy;
+  decision?: (item: Vacancy) => ReactNode; decorate?: (item: Vacancy) => Vacancy; overrides?:Overrides;
 }) {
-  const [refreshed, setCard] = useState<Vacancy>();
-  const card = decorate(refreshed ?? item);
+  const [refreshed,onCurrent] = useState<Vacancy>();
+  useSyncExternalStore(overrides?.subscribe ?? noSubscribe,overrides?.getSnapshot ?? noVersion,overrides?.getSnapshot ?? noVersion);
+  const raw = refreshed ?? item;
+  const card = decorate(raw);
+  const context = comparisonContext(card), mark = overrides?.mark(card.vacancyId,context.sourceId);
+  const covered = overrides?.covers(raw,profile) ?? true;
+  const summary = covered ? card : staleCard(card);
   const [decisionOpen, openDecision] = useState(false);
   const [opened, setOpened] = useState<Vacancy | null>(null);
   const application = safeLink(card.applicationUrl);
-  const needsRead = Boolean(card.skillsExclusion || card.detailsAvailable ||
+  const needsRead = Boolean(context.sourceId || card.skillsExclusion || card.detailsAvailable ||
     (record(card.sourceFacts).version && !record(card.sourceFacts).detail));
   return <article className="vacancy-card">
-    <CardSummary item={card} profile={profile}/>
+    <CardSummary item={summary} profile={profile}/>
+    {mark && mark.status !== 'retired' && (!covered || mark.status === 'unconfirmed') && <p role="status">{correctionStatus[mark.status]}</p>}
     <details onToggle={event => { if (event.target === event.currentTarget) setOpened(event.currentTarget.open ? card : null); }}>
       <summary>{opened ? 'Collapse' : 'Details'}</summary>
-      {opened && !suspended && (needsRead ? <DetailsRead item={opened} profile={profile} api={api} onCurrent={setCard}/> :
+      {opened && !suspended && (needsRead ? <DetailsRead item={opened} profile={profile} api={api} onCurrent={onCurrent} service={overrides} mark={mark}/> :
         <DetailContent result={{item: opened, updated: false, reason: null}}/>)}
     </details>
     {decision && !suspended && <details onToggle={event => { if (event.target === event.currentTarget) openDecision(event.currentTarget.open); }}>
@@ -179,3 +212,14 @@ export function VacancyCard({item, profile, api, suspended, decision, decorate =
     {!safeLink(card.url) && <p>Posting link is unavailable in the saved evidence.</p>}
   </article>;
 }
+
+const noSubscribe = () => () => {};
+const noVersion = () => 0;
+const correctionStatus:Record<NonNullable<Mark>['status'],string> = {
+  submitting:'Sending correction. Comparison needs refreshing.',
+  saved:'Correction saved. Comparison may remain pending until recalculated.',
+  unconfirmed:'Correction not confirmed. The original request remains in the shared Skills slot.',
+  retired:'',
+  resolved:'Saved local request was reconciled. Refresh comparison to confirm current evidence.',
+  changed:'Requirement context changed. Refresh comparison before correcting it.',
+};

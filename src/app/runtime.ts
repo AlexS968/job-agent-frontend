@@ -1,3 +1,4 @@
+import {createAssessmentNavigation} from './assessment-target.ts';
 import { decodeConfig } from '../api/config.ts';
 import type { PublicConfig } from '../api/config.ts';
 import { createNavigation } from './navigation.ts';
@@ -16,9 +17,10 @@ export function createRuntime(options: RuntimeOptions) {
   const session = createSessionOwner(options), navigation = createNavigation(options.host, options.storage, returnNotice);
   const pending = createPendingWrites(options.storage, () => session.getSnapshot().owner);
   const api = createTransport(session, navigation, pending, options.request, (active, waking) => publish({active, waking}));
+  const assessment = createAssessmentNavigation(navigation,session.getSnapshot);
   let mounts = 0, cleanup = () => {};
   return {
-    session, navigation, pending, api,
+    session, navigation, pending, api, assessment,
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     mount() {
