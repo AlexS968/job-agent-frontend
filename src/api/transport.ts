@@ -19,6 +19,15 @@ export function createTransport(session: SessionOwner, navigation: Navigation, p
                                 request: Request, status: (active: boolean, waking: boolean) => void) {
   const recovery = createReadRecovery({fetcher: request, status});
   const writes = new Set<string>();
+  const writeListeners = new Set<() => void>();
+  let writeRevision = 0;
+  function notifyWrites() {
+    writeRevision++;
+    for (const listener of writeListeners) {
+      try { listener(); }
+      catch { /* Presentation failures cannot determine the write outcome. */ }
+    }
+  }
   const changed = () => Object.assign(Error('Screen or profile changed; reopen the current view.'), {code: 'CONTEXT_CHANGED'});
   function route(url: string) {
     const parsed = new URL(url, 'https://local.invalid');
@@ -26,6 +35,12 @@ export function createTransport(session: SessionOwner, navigation: Navigation, p
   }
   return {
     cancel: () => recovery.cancel(),
+    isSubmitting: (value:PendingLease) => writes.has(value.key),
+    writeVersion: () => writeRevision,
+    subscribeWrites(listener:() => void) {
+      writeListeners.add(listener);
+      return () => {writeListeners.delete(listener);};
+    },
     async read<T>(url: string, decode: (body: unknown) => T, signal?: AbortSignal): Promise<T> {
       route(url); const epoch = navigation.getSnapshot().generation;
       const check = () => {
@@ -44,6 +59,7 @@ export function createTransport(session: SessionOwner, navigation: Navigation, p
       writes.add(value.key);
       const check = () => { if (epoch !== navigation.getSnapshot().generation) throw changed(); };
       try {
+        notifyWrites();
         // Exactly one HTTP write, using the retained bytes; no read/recovery retry path.
         const response = await session.write('/feedback', value.serialized);
         check(); const body = await responseBody(response, check); check();
@@ -52,7 +68,7 @@ export function createTransport(session: SessionOwner, navigation: Navigation, p
       } catch (error) {
         const detail = error && typeof error === 'object' ? error as {status?: number; body?: unknown} : {};
         throw Object.assign(Error('Save is not confirmed. Resolve or explicitly retry only the retained request.'), {code: 'WRITE_UNCONFIRMED', status: detail.status, body: detail.body, cause: error});
-      } finally { writes.delete(value.key); }
+      } finally { writes.delete(value.key); notifyWrites(); }
     },
   };
 }

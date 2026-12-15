@@ -233,14 +233,18 @@ test('assessment intent can reach Skills and return without reserving or submitt
 });
 
 test('actual React renders controls, table, retained notice, linked intent, safe content and error/empty states',async t => {
-  const url = new URL('../../src/features/skills/Skills.tsx',import.meta.url);
-  const file = fileURLToPath(url);
-  const {code} = await transformWithOxc(await readFile(file,'utf8'),file,{jsx:{runtime:'automatic'}});
+  const urls = ['Skills.tsx','recovery/RecoveryPanel.tsx']
+    .map(name => new URL('../../src/features/skills/' + name,import.meta.url));
+  const sources = new Map(await Promise.all(urls.map(async url => {
+    const file = fileURLToPath(url);
+    const {code} = await transformWithOxc(await readFile(file,'utf8'),file,{jsx:{runtime:'automatic'}});
+    return [url.href,code];
+  })));
   const hook = registerHooks({load(id,context,next) {
-    return id === url.href ? {format:'module',source:code,shortCircuit:true} : next(id,context);
+    return sources.has(id) ? {format:'module',source:sources.get(id),shortCircuit:true} : next(id,context);
   }});
   t.after(()=>hook.deregister());
-  const {Skills,SkillsResults} = await import(url);
+  const {Skills,SkillsResults} = await import(urls[0]);
   const env = await setup(t,()=>{throw Error('No requests expected during static rendering');});
   env.runtime.pending.reserveSkills(assessment);
   const pending = pendingNotice(env.runtime.pending);

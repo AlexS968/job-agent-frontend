@@ -1,3 +1,4 @@
+import {createSkillsRecovery} from '../features/skills/recovery/coordinator.ts';
 import {createSkillsBookmark} from '../features/skills/api.ts';
 import {Skills} from '../features/skills/Skills.tsx';
 import {createOverrides} from '../features/vacancies/comparison/override.ts';
@@ -27,6 +28,8 @@ export function App({storage}: {storage: Storage}) {
   const overrides = useMemo(() => createOverrides(runtime),[runtime,session.owner,session.generation]);
   const authority = session.state === 'active' ? session.owner : undefined;
   const skillsBookmark = useMemo(() => createSkillsBookmark(),[authority,session.generation]);
+  const recovery = useMemo(() => createSkillsRecovery(runtime,overrides),
+    [runtime,overrides,session.owner,session.generation,navigation.generation]);
   const assessment = navigation.route === 'skills' ? runtime.assessment.current() : undefined;
   async function signIn() {
     setActionError('');
@@ -63,7 +66,7 @@ export function App({storage}: {storage: Storage}) {
         <h1 id="screen-heading">{labels[navigation.route]}</h1>
         {navigation.route === 'vacancies' ? <Vacancies storage={storage} profile={navigation.profile} api={runtime.api} decisions={decisions} overrides={overrides}/> :
           navigation.route === 'skills' ? <Skills key={navigation.generation} query={navigation.query} target={assessment} bookmark={skillsBookmark}
-            api={runtime.api} pending={runtime.pending} returnToVacancies={() => runtime.navigation.navigate('vacancies')}/> : <>
+            api={runtime.api} pending={runtime.pending} recovery={recovery} returnToVacancies={() => runtime.navigation.navigate('vacancies')}/> : <>
         <p className="caveat">This shared-shell candidate is not a production screen migration.</p>
         <p>{labels[navigation.route]} rendering will be connected in {increments[navigation.route]}. No screen data is loaded by this placeholder.</p>
         </>}

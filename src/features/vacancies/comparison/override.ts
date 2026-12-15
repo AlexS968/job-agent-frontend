@@ -1,3 +1,4 @@
+import type {PendingLease} from '../../../api/pending.ts';
 import {skillUuid, validSkillRequest} from '../../../api/released-write-validation.mjs';
 import type {SkillRequest} from '../../../api/released-write-validation.mjs';
 import type {ApplicationRuntime} from '../../../app/runtime.ts';
@@ -182,8 +183,21 @@ export function createOverrides(runtime:ApplicationRuntime, uuid = () => crypto.
       }
     } finally {busy = false;}
   }
+  function trackRetainedRetry(lease:PendingLease) {
+    if (lease.kind !== 'skills' || lease.request.action !== 'skills_v2_override') return () => {};
+    const {vacancyId,sourceId} = lease.request.payload;
+    if (!positiveId(vacancyId) || !positiveId(sourceId)) return () => {};
+    reconcilePending();
+    const marker = key(vacancyId,sourceId), before = marks.get(marker);
+    if (!before || before.leaseBytes !== lease.serialized || before.status === 'submitting') return () => {};
+    const submitting = install(marker,{...before,status:'submitting',refreshed:undefined});
+    return (outcome:'saved'|'unconfirmed') => {
+      if (marks.get(marker) === submitting) install(marker,{...submitting,status:outcome});
+      reconcilePending();
+    };
+  }
   return {
-    enabled, submit,
+    enabled, submit, trackRetainedRetry,
     mark,covers,observe,reconcilePending,
     beginRead() {reconcilePending();return version;},
     openAssessment(target:Omit<AssessmentTarget,'returnTo'>) {
