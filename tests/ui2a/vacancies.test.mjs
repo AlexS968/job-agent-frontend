@@ -104,7 +104,7 @@ test('Details binds decimal calculation string and refreshes exact card after so
   const refreshed = item(1, {skillsExclusion: {...exclusion, sourceId: 100, excluded: false}});
   const api = {async read(url, decode) {
     calls.push(path(url).searchParams);
-    const results = [page({items:[card]}), {state:'CONTEXT_CHANGED', reasonContext:'UPDATED', expectedCalculationId: exclusion.calculationId}, page({items:[refreshed]})];
+    const results = [page({items:[card]}), {scope:profile, action:'card', offset:0, state:'CONTEXT_CHANGED', reasonContext:'UPDATED', expectedCalculationId: exclusion.calculationId}, page({items:[refreshed]})];
     return decode(results[calls.length - 1]);
   }};
   const result = await readDetails(api, profile, card, new AbortController().signal);
@@ -179,7 +179,7 @@ test('actual shared transport reads through current profile without touching ret
 
 test('actual React card and detail render stored facts, safe links, evidence and explicit zero', async t => {
   const urls = ['features/vacancies/VacancyCard.tsx', 'features/vacancies/Vacancies.tsx',
-    'features/vacancies/decisions/DecisionEditor.tsx', 'features/vacancies/decisions/RecoveryPanel.tsx']
+    'features/vacancies/decisions/DecisionEditor.tsx', 'features/vacancies/decisions/RecoveryPanel.tsx', 'features/vacancies/comparison/Comparison.tsx']
     .map(name => new URL('../../src/' + name, import.meta.url));
   const sources = new Map(await Promise.all(urls.map(async url => {
     const filename = fileURLToPath(url);
@@ -264,7 +264,7 @@ test('concurrent Details supersede the shared Skills slot during wake-up and ret
     assert.equal(query.get('sourceId'), String(expected.sourceId));
     evidenceReads.push(id);
     if (evidenceReads.length === 1) return reply({code:'DATABASE_RESUMING'}, 503);
-    return reply({state:'CURRENT', reasonContext:'UNCHANGED', expectedCalculationId:expected.calculationId,
+    return reply({scope:profile, action:'card', offset:0, state:'CURRENT', reasonContext:'UNCHANGED', expectedCalculationId:expected.calculationId,
       identity:expected.calculationId, sourceId:expected.sourceId, sourceRevision:expected.sourceRevision,
       skillsExclusion:expected, items:[{unresolved:{text:'Evidence for vacancy ' + id}}]});
   }});

@@ -1,3 +1,4 @@
+import {createOverrides} from '../features/vacancies/comparison/override.ts';
 import { useMemo, useState } from 'react';
 import { routes } from './navigation.ts';
 import type { Route } from './navigation.ts';
@@ -21,6 +22,8 @@ export function App({storage}: {storage: Storage}) {
     },
     writable: () => runtime.getSnapshot().config?.feedbackEnabled === true,
   }), [runtime, session.owner, session.generation, navigation.profile, navigation.generation]);
+  const overrides = useMemo(() => createOverrides(runtime),[runtime,session.owner,session.generation]);
+  const assessment = navigation.route === 'skills' ? runtime.assessment.current() : undefined;
   async function signIn() {
     setActionError('');
     try { window.location.assign(await runtime.signIn()); }
@@ -54,7 +57,11 @@ export function App({storage}: {storage: Storage}) {
         key={session.generation + ':' + session.owner + ':' + navigation.route +
           (navigation.route === 'vacancies' ? '' : ':' + navigation.profile)}>
         <h1 id="screen-heading">{labels[navigation.route]}</h1>
-        {navigation.route === 'vacancies' ? <Vacancies storage={storage} profile={navigation.profile} api={runtime.api} decisions={decisions}/> : <>
+        {navigation.route === 'vacancies' ? <Vacancies storage={storage} profile={navigation.profile} api={runtime.api} decisions={decisions} overrides={overrides}/> : <>
+        {assessment && <section aria-label="Assessment link">
+          <p>Assessment editing will be available in UI-3. {assessment.draft === 'zero' ? 'Zero was selected as a draft.' : 'A skill was selected.'} No assessment was saved.</p>
+          <button type="button" onClick={() => runtime.navigation.navigate(assessment.returnTo.route)}>Return to Vacancies</button>
+        </section>}
         <p className="caveat">This shared-shell candidate is not a production screen migration.</p>
         <p>{labels[navigation.route]} rendering will be connected in {increments[navigation.route]}. No screen data is loaded by this placeholder.</p>
         </>}
