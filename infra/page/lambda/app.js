@@ -91,13 +91,6 @@ function line(label, values) {
   p.textContent = `${label}: ${values.length ? values.join(", ").replaceAll("_", " ").toLowerCase() : "none recorded"}`;
   return p;
 }
-const decisionReasons = {
-  INTERESTED: [],
-  NOT_INTERESTED: ["ROLE_MISMATCH", "SENIORITY", "LOCATION_OR_WORK_COUNTRY", "REMOTE_POLICY",
-    "SALARY", "TECH_STACK", "COMPANY_OR_BUSINESS_MODEL", "OTHER"],
-  NEED_MORE_INFO: ["WORK_COUNTRY_UNCONFIRMED", "SALARY_UNKNOWN", "REMOTE_POLICY_UNKNOWN",
-    "ROLE_DETAILS_UNKNOWN", "OTHER"]
-};
 const decisionLabels = {INTERESTED:"Interested",NOT_INTERESTED:"Not a fit",NEED_MORE_INFO:"Needs clarification"};
 const reasonLabels = {WORK_COUNTRY_UNCONFIRMED:"Work country",SALARY_UNKNOWN:"Salary",REMOTE_POLICY_UNKNOWN:"Remote terms",
   ROLE_DETAILS_UNKNOWN:"Role details",OTHER:"Other",ROLE_MISMATCH:"Role mismatch",SENIORITY:"Seniority",
@@ -112,34 +105,10 @@ function pendingDecisionKey(owner, selectedProfile, vacancyId) {
   if (!owner) throw Error("Sign in before saving a decision.");
   return pendingDecisionPrefix + encodeURIComponent(owner) + ":" + selectedProfile + ":" + vacancyId;
 }
-function requestReasons(value) {
-  return Object.hasOwn(value, "reasons") ? value.reasons : (value.reason ? [value.reason] : []);
-}
-function canonicalReasons(decision, values) {
-  const allowed = decisionReasons[decision];
-  if (!allowed || !Array.isArray(values) || values.some(x => typeof x !== "string" || !allowed.includes(x))
-      || new Set(values).size !== values.length || (decision === "NEED_MORE_INFO" && !values.length)
-      || (decision === "NOT_INTERESTED" && values.length !== 1)
-      || (decision === "INTERESTED" && values.length)) throw Error("Choose valid reasons.");
-  return allowed.filter(x => values.includes(x));
-}
 function savedReasons(value) {
   return value.ownerReasons ?? (value.ownerReason ? [value.ownerReason] : []);
 }
 const reasonText = values => values.map(reasonLabel).join(" · ");
-function validPendingDecision(saved, selectedProfile, vacancyId) {
-  return saved && ["context,decision,profile,reason,requestId,vacancyId", "context,decision,profile,reasons,requestId,vacancyId"].includes(Object.keys(saved).sort().join(","))
-    && typeof saved.requestId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(saved.requestId)
-    && ["alex-de", "alex-at"].includes(saved.profile) && saved.profile === selectedProfile
-    && Number.isSafeInteger(saved.vacancyId) && saved.vacancyId === vacancyId
-    && saved.context && Object.keys(saved.context).sort().join(",") === "hash,version"
-    && saved.context.version === "review-v1" && typeof saved.context.hash === "string" && /^[0-9a-f]{64}$/.test(saved.context.hash)
-    && Object.hasOwn(decisionReasons, saved.decision)
-    && (Object.hasOwn(saved, "reasons") ? (() => {
-      try { return JSON.stringify(canonicalReasons(saved.decision, saved.reasons)) === JSON.stringify(saved.reasons); }
-      catch { return false; }
-    })() : (saved.decision === "INTERESTED" ? saved.reason === null : decisionReasons[saved.decision].includes(saved.reason)));
-}
 function sealPendingDecision(value) {
   const sealed = {...value, context:Object.freeze({...value.context})};
   if (Object.hasOwn(value,"reasons")) sealed.reasons=Object.freeze([...value.reasons]);
@@ -1104,14 +1073,8 @@ let skillsPrevious = [], skillsListGeneration = 0, skillsEditorGeneration = 0, s
 let skillsReadsBusy = 0, skillsExportBusy = false, skillsExportGeneration = 0, skillsExportUrl = null;
 const skillsState = document.querySelector("#skills-state"), skillsEditor = document.querySelector("#skills-editor");
 const skillsPendingPrefix = "job-agent-skills-pending-v1:";
-const skillLevels = ["NOT_ASSESSED", "NONE", "BASIC", "GOOD", "EXCELLENT"];
 const skillLevelLabels = {NOT_ASSESSED:"Not assessed",NONE:"NONE",BASIC:"BASIC",GOOD:"GOOD",EXCELLENT:"EXCELLENT"};
 const scoreLevels = [["None", "I do not know it and have not worked with it. An explicit decision, not \"forgot to assess\"."], ["Familiar", "I understand what it is for; I read or saw it. I have not worked with it on real tasks myself."], ["Basic", "I have solved simple work or project tasks myself. Non-trivial cases need help or documentation."], ["Confident", "I solve typical tasks independently, know common pitfalls and can maintain it in production."], ["Expert", "I design solutions, handle complex and non-standard cases, can teach others and choose the approach."]];
-const skillUuid = value => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
-const skillCanonical = value => JSON.stringify(value, function(_key, item) {
-  return item && typeof item === "object" && !Array.isArray(item)
-    ? Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])) : item;
-});
 function skillButton(label, action) {
   const button=document.createElement("button");button.type="button";button.textContent=label;button.addEventListener("click",action);return button;
 }
@@ -1165,33 +1128,6 @@ function clearSkillExport() {
   document.querySelector("#skills-export-download").removeAttribute?.("href");
   document.querySelector("#skills-export-state").textContent = "";
   renderSkillsBusy();
-}
-function validSkillRequest(data) {
-  if(!data || !["alex-de","alex-at","ALL"].includes(data.profile) || !skillUuid(data.requestId) || data.requestId[14]!=="4" || !/^[89ab]$/.test(data.requestId[19]) || !skillUuid(data.expectedRevision)) return false;
-  const keys=Object.keys(data).sort().join(",");
-  if(data.action==="skills_v2_classify")return keys==="action,expectedRevision,payload,profile,requestId,skillId" &&
-    skillUuid(data.skillId) && Object.keys(data.payload||{}).sort().join(",")==="classification,dictionaryVersion" &&
-    [null,"HARD","SOFT","UNCLASSIFIED"].includes(data.payload.classification);
-  if(data.action==="skills_v2_override")return keys==="action,expectedRevision,payload,profile,requestId" &&
-    data.profile!=="ALL"&&typeof data.payload?.identity==="string"&&skillUuid(data.payload.alternative);
-  if(data.action==="skills_v2_activate")return keys==="action,expectedRevision,payload,profile,requestId"&&data.profile==="ALL"&&skillCanonical(data.payload)==='{"confirm":true}';
-  if(keys!=="action,expectedRevision,payload,profile,requestId,skillId" || !skillUuid(data.skillId))return false;
-  const p=data.payload;
-  if(data.action==="skills_v2_assess")return p?.scale==="v2.0" && ["self","migration_confirmed"].includes(p.source)
-    && (p.level===null || Number.isInteger(p.level)&&p.level>=0&&p.level<=4)
-    && [null,"HARD","SOFT","UNCLASSIFIED"].includes(p.classification)
-    && typeof p.dictionaryVersion==="string" && Array.isArray(p.from) && p.from.every(skillUuid);
-  if(data.action!=="skills_inventory" || !p || Object.keys(p).sort().join(",")!=="dictionaryVersion,evidence,from,languageLevel,level,qualificationConfirmed,version,years")return false;
-  return true
-    && skillLevels.includes(p.level) && (p.years===null || typeof p.years==="number" && Number.isFinite(p.years) && p.years>=0 && p.years<=100)
-    && (p.version===null || typeof p.version==="string" && p.version.length>0 && p.version.length<=80)
-    && [null,"A1","A2","B1","B2","C1","C2"].includes(p.languageLevel)
-    && (p.qualificationConfirmed===null || typeof p.qualificationConfirmed==="boolean")
-    && (!(p.languageLevel!==null || p.qualificationConfirmed!==null) || p.level==="NOT_ASSESSED")
-    && typeof p.evidence==="string" && new TextEncoder().encode(p.evidence).length<=512
-    && typeof p.dictionaryVersion==="string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(p.dictionaryVersion)
-    && Array.isArray(p.from) && p.from.length<=256 && p.from.every(skillUuid) && new Set(p.from).size===p.from.length
-    && JSON.stringify(p.from)===JSON.stringify([...p.from].sort());
 }
 function readSkillPending(owner=feedbackOwner) {
   if(!owner)return null;

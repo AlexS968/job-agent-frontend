@@ -27,7 +27,7 @@ export function createNavigation(host: NavigationHost, storage: Storage, notice:
     const value: unknown = JSON.parse(raw);
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid saved query');
     const record = value as Record<string, unknown>;
-    if (record.version !== 1 || typeof record.search !== 'string' || Object.keys(record).sort().join(',') !== 'search,version') throw Error('Invalid saved query');
+    if (record.version !== 1 || typeof record.search !== 'string' || Object.keys(record).length !== 2 || !Object.hasOwn(record, 'search') || !Object.hasOwn(record, 'version')) throw Error('Invalid saved query');
     const saved = new URLSearchParams(record.search);
     for (const key of saved.keys()) if (!deepLinkKeys.includes(key)) throw Error('Invalid saved query');
     return saved;

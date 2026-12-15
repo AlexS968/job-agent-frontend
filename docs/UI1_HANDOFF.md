@@ -375,3 +375,101 @@ Request Claude's final targeted re-review of V1 acquisition and explicit unavail
 storage behavior, startup/login/no-write regression, and V2 readback-uncertainty
 wording with preserved exact retry. Preserve prior review dispositions; no duplicate
 whole-UI review is requested.
+
+
+## PR #3 Sonar correction: consolidation and explicit ordering
+
+Correction base: 517e6a82a4f2e2768a7e1e209eb7602a9604ed69, same branch/worktree.
+The supplied Sonar report identifies released-session.mjs against imported
+browser-session.js (157 duplicated lines) and released-write-validation.mjs against
+app.js (51 duplicated lines). Local source inspection confirms the repeated bodies.
+No remote issue query was needed or performed; remote percentages/categories are
+owner-supplied evidence, not newly measured local Sonar results.
+
+Ownership adjustment (supersedes earlier byte-identical/extracted-body statements):
+keep browser-session.js unchanged as the single authoritative classic/CommonJS
+session implementation. released-session.mjs is now a thin ESM adapter. Move write
+validators from the legacy renderer into write-validation.js, shared by classic
+script/VM/CommonJS and the React ESM adapter. The legacy app and its archived HTML
+fixture consume this helper. The two imported VM test setups load it first; no
+existing test assertion is removed or weakened. The historical byte-identical
+baseline remains available at the correction base and in the evidence snapshot.
+No backend file, public delivery route or deployed fallback package is changed.
+
+Vite's existing CommonJS transform includes only the two shared helpers plus
+node_modules. app.js stays outside the React entry graph. No duplicate generated
+copy, Sonar exclusion, threshold change, suppression or dependency is introduced.
+The expected impact is removal of both reported implementation duplication pairs;
+the actual new-code duplication percentage requires the next remote analysis.
+
+Confirmed issue mapping:
+- javascript:S2871, former validation lines 21/25: exact decision/context key sets,
+  with no ordering requirement.
+- javascript:S2871, former lines 41/43/54: exact Skills root/classification/legacy
+  payload key sets, preserving required and unexpected-field rejection.
+- javascript:S2871, former lines 37/64: explicit string relational comparator for
+  object-key canonicalization and UUID remap ordering. This is JavaScript UTF-16
+  ordering, equivalent to released default sort for these string inputs; no locale,
+  Unicode normalization or retained-byte reserialization is introduced.
+- typescript:S2871, navigation line 30: exact two-key saved-query validation.
+- javascript:S6638, former validation line 55: remove redundant `true &&` only.
+
+Additional regression tests cover shared implementation identity and classic VM
+consumption, explicit canonical nested/Unicode/numeric-key bytes, valid/reversed/
+duplicate/invalid UUID sequences, missing/unexpected keys for decisions and every
+Skills action, plus legacy nested key validation. Existing session bootstrap,
+refresh/expiry/logout, D7, U1–U5, V1/V2 and exact retained-byte tests remain in npm test.
+U4 behavior and UI-5 cross-runtime stale-return/startup/browser gates are unchanged.
+
+Execution evidence will be recorded separately in /private/tmp/job-agent-ui1-sonar/.
+No remote Sonar success, live browser acceptance, feature migration or production
+eligibility is claimed. Foundation stage remains unchanged.
+
+### Final local execution and preservation
+
+Node 24.10.0, installed dependencies reused, no install/download. The first complete
+sequence passed 206 tests and all checks. A subsequent source review identified that
+the build-only CommonJS transform also needed Vite development prebundling. Added
+explicit optimizeDeps entries for the same two helpers and one test that runs the
+real optimizer in a disposable local cache, imports its ESM outputs and exercises
+validation. It does not open an HTTP server or browser. This justified one final
+complete sequence; the first result remains separately preserved as first-* files.
+No test failure, hidden skip or assertion relaxation occurred in either sequence.
+
+| Final command | Result |
+| --- | --- |
+| `npm run typecheck` | PASS, exit 0 |
+| `npm test` | PASS, exit 0; imported 110, foundation 16, released-adapter parity 15, shared 66; total 207, zero failures/skips/cancellations |
+| `npm run build` | PASS, exit 0 |
+| `npm run check:artifact` | PASS, exit 0; one JS, one CSS, index.html and manifest |
+| `git diff --check` | PASS, exit 0 |
+
+Final artifact contains assets/index-Dl1ZAm9_.js, assets/index-CNwlt4YZ.css,
+index.html and .vite/manifest.json. There is no separate runtime helper file in dist.
+The archived legacy fixture's write-validation.js script is not a new public API
+route, backend packaging instruction or production fallback. It records the shared
+module dependency solely in this frontend repository's legacy/test reference.
+
+Final source manifests before/after execution are identical. Only this evidence
+append followed. All other source paths not listed in receipt.json remain identical
+to the correction base; browser-session.js itself, recovery, owner, transport,
+pending-write storage/reservation, package/lock, publisher and workflows are unchanged.
+The existing native-TypeScript MODULE_TYPELESS_PACKAGE_JSON warning remains; package
+mode was not altered to hide it. Full outputs and exact command/duration/exit results:
+/private/tmp/job-agent-ui1-sonar/{typecheck,tests,build,artifact,whitespace}.log and
+results.json. before-source.json and before/ preserve the original source. Final
+source hashes, artifact hashes, tracked/untracked whitespace and preservation are in
+final-source.json and receipt.json; correction.diff includes new files against PR head.
+
+Local checks establish behavior/artifact compatibility, not Sonar's new-code metrics.
+Both original duplicate implementations are consolidated; remaining CPD percentage,
+resolution of the seven JavaScript S2871 findings, TypeScript S2871 and JavaScript
+S6638, Reliability A and the overall Quality Gate require the next remote PR analysis.
+No Sonar threshold/exclusion/suppression, backend change, cloud action, live browser,
+commit, push, new PR or activation occurred. Keep the existing branch and PR #3.
+
+Targeted Claude re-review: authoritative classic/CommonJS-to-ESM boundaries and Vite
+build/dev consumption; documented baseline ownership adjustment; exact key sets and
+UTF-16 canonical/UUID ordering; retained records/session/U1–U5/V1/V2/D7 regression
+coverage; legacy renderer exclusion from React entry graph and unchanged artifact
+format. Do not reopen independent feature migration or claim UI-5 acceptance.

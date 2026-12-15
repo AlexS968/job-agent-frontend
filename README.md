@@ -133,3 +133,16 @@ remote CI or browser compatibility. The foundation review precedes screen migrat
 
 Candidate publication and its production boundary are documented in
 [ARTIFACT_DELIVERY.md](docs/ARTIFACT_DELIVERY.md).
+
+### Shared compatibility code after UI-1
+
+The imported backend snapshot at PR #3 head `517e6a82a4f2e2768a7e1e209eb7602a9604ed69`
+remains the historical migration reference, not a second editable implementation.
+`infra/page/lambda/browser-session.js` owns the classic/CommonJS session contract;
+`infra/page/lambda/write-validation.js` owns retained-write validation and canonical
+serialization. Thin ESM adapters expose those same functions to React. Vite bundles
+only these two helpers from the imported directory, never the legacy app renderer.
+The legacy renderer now consumes shared validators; its archived HTML and Node/VM
+test setup load that dependency before app.js. Those fixtures are not a production
+fallback package or a request to add a backend route. The production artifact still
+has exactly one JS and one CSS. Imported test assertions are retained unchanged.

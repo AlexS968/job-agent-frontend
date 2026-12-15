@@ -76,6 +76,7 @@ async function page({realReads=false}={}) {
   run(fs.readFileSync(path.join(__dirname,'../lambda/browser-session.js'),'utf8'));
   // Preserve the real client/state machine; remove only wall-clock polling waits.
   run('const realSessionClient=createBrowserSession; createBrowserSession=options=>realSessionClient({...options,delay:async()=>{}});');
+  run(fs.readFileSync(path.join(__dirname,'../lambda/write-validation.js'),'utf8'));
   run(fs.readFileSync(path.join(__dirname,'../lambda/app.js'),'utf8'));
   run('for (const control of Object.values(vacancyControls)) document.querySelector("#"+control.id).value=control.initial;');
   await settle();
