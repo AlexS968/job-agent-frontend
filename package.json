@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "typecheck": "tsc --noEmit",
-    "test": "npm run test:imported && npm run test:foundation && npm run test:released-adapters && npm run test:shared && npm run test:vacancies && npm run test:decisions && npm run test:comparison && npm run test:skills-browse",
+    "test": "npm run test:imported && npm run test:foundation && npm run test:released-adapters && npm run test:shared && npm run test:vacancies && npm run test:decisions && npm run test:comparison && npm run test:skills-browse && npm run test:skills-recovery",
     "test:imported": "node --test infra/page/tests/*.test.js",
     "test:foundation": "node --test tests/*.test.mjs",
     "build": "vite build",
@@ -19,7 +19,8 @@
     "test:vacancies": "node --test tests/ui2a/*.test.mjs",
     "test:decisions": "node --test tests/ui2b/*.test.mjs",
     "test:comparison": "node --test tests/ui2c/*.test.mjs",
-    "test:skills-browse": "node --test tests/ui3a/*.test.mjs"
+    "test:skills-browse": "node --test tests/ui3a/*.test.mjs",
+    "test:skills-recovery": "node --test tests/ui3b/*.test.mjs"
   },
   "dependencies": {
     "react": "19.3.1",

@@ -1,4 +1,6 @@
-import {useLayoutEffect,useRef,useState} from 'react';
+import {RecoveryPanel} from './recovery/RecoveryPanel.tsx';
+import type {SkillsRecovery} from './recovery/coordinator.ts';
+import {useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {skillUuid} from '../../api/released-write-validation.mjs';
 import type {PendingWrites} from '../../api/pending.ts';
 import type {ProtectedTransport} from '../../api/transport.ts';
@@ -83,18 +85,6 @@ export function SkillsResults({state,mode,position,notice,reload,move}: {
   </>;
 }
 
-function SkillsPageRead({api,selection,position,request,notice,reload,move}: {
-  api:Pick<ProtectedTransport,'read'>; selection:Selection; position:Position; request:number; notice:PendingNotice;
-  reload:()=>void; move:(position:Position)=>void;
-}) {
-  const [read,setRead] = useState<{request:number;api:typeof api;state:ReadState<SkillsPage>}>();
-  useLayoutEffect(() => loadSkillsPage(api,selection,position.offset,state => {
-    setRead({request,api,state});
-  }),[api,selection,position.offset,request]);
-  const state = read?.request === request && read.api === api ? read.state : {};
-  return <SkillsResults state={state} mode={selection.mode} position={position} notice={notice} reload={reload} move={move}/>;
-}
-
 function AssessmentLink({target,query,returnToVacancies}: {
   target?:AssessmentTarget;query:string;returnToVacancies:()=>void;
 }) {
@@ -107,15 +97,24 @@ function AssessmentLink({target,query,returnToVacancies}: {
   </section>;
 }
 type BrowseState = BrowsePosition & {request:number};
-export function Skills({query,target,api,pending,returnToVacancies,bookmark}: {
+const emptySubscribe = () => () => {};
+const zero = () => 0;
+
+export function Skills({query,target,api,pending,returnToVacancies,bookmark,recovery}: {
   query:string;target?:AssessmentTarget;api:Pick<ProtectedTransport,'read'>;pending:Pick<PendingWrites,'skills'>;
-  returnToVacancies:()=>void;bookmark?:SkillsBookmark;
+  returnToVacancies:()=>void;bookmark?:SkillsBookmark;recovery?:SkillsRecovery;
 }) {
   const [browse,setBrowse] = useState<BrowseState>(() => ({
     ...(bookmark?.restore(query,target) ?? {selection:initialSelection(query,target),position:firstPage}),request:0,
   }));
   const {selection,position,request} = browse;
+  useSyncExternalStore(recovery?.subscribe ?? emptySubscribe,recovery?.version ?? zero,zero);
   const notice = pendingNotice(pending);
+  const [read,setRead] = useState<{request:number;api:typeof api;state:ReadState<SkillsPage>}>();
+  useLayoutEffect(() => loadSkillsPage(api,selection,position.offset,state => {
+    setRead({request,api,state});
+  }),[api,selection,position.offset,request]);
+  const state = read?.request === request && read.api === api ? read.state : {};
   useLayoutEffect(() => {bookmark?.remember(query,{selection,position},target);},[bookmark,query,selection,position,target]);
   function select(selection:Selection) {
     setBrowse(current => {
@@ -140,13 +139,14 @@ export function Skills({query,target,api,pending,returnToVacancies,bookmark}: {
         {Object.entries(modes).map(([mode,name]) => <option key={mode} value={mode}>{name}</option>)}
       </select></label>
     </div>
-    <PendingMessage notice={notice}/>
+    {recovery ? <RecoveryPanel recovery={recovery} notice={notice} listLoading={!state.data && !state.error}
+      onResolved={() => setBrowse(current => ({...current,request:current.request+1}))}/> : <PendingMessage notice={notice}/>}
     <p>Frequency counts distinct Interested vacancies in this sample that list the skill as an applicant requirement.
       Partial evidence shows a lower bound (≥). Unknown is not zero.</p>
     <p>Standalone source mentions, negated requirements and display-only competencies do not count as requirement demand.
       Missing or partial evidence can omit requirements. Historical text is not scanned to fill these gaps.</p>
     <p>The selected sample does not represent the whole job market. Your assessments are private and shared across your profiles.</p>
-    <SkillsPageRead request={request} api={api} selection={selection} position={position} notice={notice} move={move}
+    <SkillsResults state={state} mode={selection.mode} position={position} notice={notice} move={move}
       reload={() => setBrowse(current => current === browse ? {...current,request:request+1} : current)}/>
   </div>;
 }
