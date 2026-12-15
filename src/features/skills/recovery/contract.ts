@@ -12,15 +12,15 @@ export type SkillsLease = Extract<PendingLease,{kind:'skills'}>;
 export const sameLease = (a:SkillsLease|undefined, b:SkillsLease|undefined) =>
   Boolean(a && b && a.owner === b.owner && a.key === b.key && a.serialized === b.serialized);
 const known = (value:unknown):value is string => typeof value === 'string' && value.trim().length > 0;
-const dictionaryVersion = (value:unknown) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(value);
-const language = ['none','A1','A2','B1','B2','C1','C2','native'];
+export const dictionaryVersion = (value:unknown) => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(value);
+export const language = ['none','A1','A2','B1','B2','C1','C2','native'];
 const importance = ['REQUIRED','PREFERRED','MENTIONED'];
 const exactKeys = (value:Record<string,unknown>, keys:string[]) =>
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value,key));
 const classification = (value:unknown) => typeof value === 'string' && Object.hasOwn(classificationLabels,value)
   ? classificationLabels[value as keyof typeof classificationLabels] : 'Automatic';
 
-function validFact(value:unknown) {
+export function validFact(value:unknown) {
   if (value === null) return true;
   if (typeof value === 'string') return language.includes(value);
   const fact = object(value);

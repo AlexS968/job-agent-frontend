@@ -198,7 +198,7 @@ export function VacancyCard({item, profile, api, suspended, decision, decorate =
   const application = safeLink(card.applicationUrl);
   const needsRead = Boolean(context.sourceId || card.skillsExclusion || card.detailsAvailable ||
     (record(card.sourceFacts).version && !record(card.sourceFacts).detail));
-  return <article className="vacancy-card">
+  return <article className="vacancy-card" data-vacancy-id={item.vacancyId} tabIndex={-1}>
     <CardSummary item={summary} profile={profile}/>
     {mark && mark.status !== 'retired' && (!covered || mark.status === 'unconfirmed') && <p role="status">{correctionStatus[mark.status]}</p>}
     <details onToggle={event => { if (event.target === event.currentTarget) setOpened(event.currentTarget.open ? card : null); }}>

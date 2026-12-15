@@ -1,3 +1,6 @@
+import {Fragment} from 'react';
+import {InlineEditor} from './editor/Editor.tsx';
+import type {Editor} from './editor/model.ts';
 import {RecoveryPanel} from './recovery/RecoveryPanel.tsx';
 import type {SkillsRecovery} from './recovery/coordinator.ts';
 import {useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
@@ -6,7 +9,7 @@ import type {PendingWrites} from '../../api/pending.ts';
 import type {ProtectedTransport} from '../../api/transport.ts';
 import type {ReadState} from '../../api/read-lifecycle.ts';
 import type {AssessmentTarget} from '../../app/assessment-target.ts';
-import {changePage, changeSelection, firstPage, initialSelection, loadSkillsPage, modes, scopes} from './api.ts';
+import {changePage, changeSelection, firstPage, initialSelection, loadSkillsPage, locateSkill, modes, scopes} from './api.ts';
 import type {BrowsePosition,Mode,Position,Scope,Selection,SkillsBookmark,SkillsPage} from './api.ts';
 import {assessmentLabel,classificationLabels,frequencyLabel} from './assessment.ts';
 import {pendingLabel,pendingNotice} from './pending.ts';
@@ -42,11 +45,16 @@ function resultMessage(state:ReadState<SkillsPage>, mode:Mode, offset:number) {
   return lines.join(' ');
 }
 
-export function SkillsResults({state,mode,position,notice,reload,move}: {
+type Open = {id:string;query?:string;target?:AssessmentTarget;zero:boolean};
+type Editing = {service:Editor;scope:Scope;open?:Open;edit:(id:string)=>void;close:(message?:string)=>void;locating:boolean};
+
+export function SkillsResults({state,mode,position,notice,reload,move,editing}: {
+  editing?:Editing;
   state:ReadState<SkillsPage>; mode:Mode; position:Position; notice:PendingNotice;
   reload:()=>void; move:(position:Position)=>void;
 }) {
   const page = state.data;
+  const locked = Boolean(editing?.open || editing?.locating);
   const loading = !page && !state.error;
   const status = useRef<HTMLParagraphElement>(null);
   function turnPage(next:Position) {
@@ -65,22 +73,27 @@ export function SkillsResults({state,mode,position,notice,reload,move}: {
         <table className="skills-table">
           <caption>{mode === 'inventory' ? 'Skills and tasks — alphabetical order' : 'Repeated requirement demand'}</caption>
           <thead><tr>{['Skill / Task','H/S','Frequency','My assessment'].map(column =>
-            <th key={column} scope="col">{column}</th>)}</tr></thead>
-          <tbody>{page.rows.map(row => <tr key={row.id}>
+            <th key={column} scope="col">{column}</th>)}{editing && <th scope="col">Edit</th>}</tr></thead>
+          <tbody>{page.rows.map(row => <Fragment key={row.id}><tr>
             <th scope="row">{row.name}</th>
             <td>{classificationLabels[row.classification]}</td>
             <td>{frequencyLabel(row)}</td>
             <td>{assessmentLabel(row)}{notice?.kind === 'saved' && notice.skillId === row.id && ' · Save unconfirmed'}</td>
-          </tr>)}</tbody>
+            {editing && <td><button type="button" id={'edit-'+row.id} disabled={locked}
+              aria-label={'Edit '+row.name} onClick={()=>editing.edit(row.id)}>Edit</button></td>}
+          </tr>
+          {editing?.open?.id===row.id && <InlineEditor editor={editing.service} row={row} scope={editing.scope}
+            query={editing.open.query} target={editing.open.target} zero={editing.open.zero} pending={Boolean(notice)} close={editing.close}/>}
+          </Fragment>)}</tbody>
         </table>
       </div> : null}
     </>}
     </div>
     <nav className="pagination" aria-label="Skills pages">
-      {position.visited.length > 0 && <button type="button" disabled={loading}
+      {position.visited.length > 0 && <button type="button" disabled={loading || locked}
         onClick={() => turnPage(changePage(position,'previous',null))}>Previous</button>}
-      {page?.nextOffset != null && <button type="button" onClick={() => turnPage(changePage(position,'next',page.nextOffset))}>Next</button>}
-      <button type="button" onClick={reload}>{state.error ? 'Retry this read' : 'Reload skills'}</button>
+      {page?.nextOffset != null && <button type="button" disabled={locked} onClick={() => turnPage(changePage(position,'next',page.nextOffset))}>Next</button>}
+      <button type="button" disabled={locked} onClick={reload}>{state.error ? 'Retry this read' : 'Reload skills'}</button>
     </nav>
   </>;
 }
@@ -91,8 +104,8 @@ function AssessmentLink({target,query,returnToVacancies}: {
   const linkedSkill = new URLSearchParams(query).get('assess');
   if (!target && !skillUuid(linkedSkill)) return null;
   return <section aria-label="Assessment link">
-    <p>{target?.draft === 'zero' ? 'Zero was selected as a draft.' : 'A skill assessment link is available.'}
-      {' '}Assessment editing will be available in a later update. No assessment was saved.</p>
+    <p>{target?.draft === 'zero' ? 'Zero draft requested. Eligibility is checked against current data.' : 'A skill assessment link is available.'}
+      {' '}Review the current assessment before saving.</p>
     <button type="button" onClick={returnToVacancies}>Return to Vacancies</button>
   </section>;
 }
@@ -100,12 +113,23 @@ type BrowseState = BrowsePosition & {request:number};
 const emptySubscribe = () => () => {};
 const zero = () => 0;
 
-export function Skills({query,target,api,pending,returnToVacancies,bookmark,recovery}: {
+export function Skills({query,target,api,pending,returnToVacancies,bookmark,recovery,editor}: {
+  editor?:Editor;
   query:string;target?:AssessmentTarget;api:Pick<ProtectedTransport,'read'>;pending:Pick<PendingWrites,'skills'>;
   returnToVacancies:()=>void;bookmark?:SkillsBookmark;recovery?:SkillsRecovery;
 }) {
+  const params = new URLSearchParams(query);
+  const [linked] = useState(()=>target?.skillId ?? (bookmark?.consumed(query)?null:params.get('assess')));
+  useLayoutEffect(()=>{
+    if (editor && !target && skillUuid(linked)) bookmark?.consume(query);
+  },[bookmark,query,editor,target,linked]);
+  const [locating,setLocating] = useState(Boolean(editor && skillUuid(linked)));
+  const [open,setOpen] = useState<Open>();
+  const [message,setMessage] = useState('');
+  const focus = useRef('');
+  const result = useRef<HTMLParagraphElement>(null);
   const [browse,setBrowse] = useState<BrowseState>(() => ({
-    ...(bookmark?.restore(query,target) ?? {selection:initialSelection(query,target),position:firstPage}),request:0,
+    ...((skillUuid(linked) ? undefined : bookmark?.restore(query,target)) ?? {selection:initialSelection(query,target),position:firstPage}),request:0,
   }));
   const {selection,position,request} = browse;
   useSyncExternalStore(recovery?.subscribe ?? emptySubscribe,recovery?.version ?? zero,zero);
@@ -115,7 +139,37 @@ export function Skills({query,target,api,pending,returnToVacancies,bookmark,reco
     setRead({request,api,state});
   }),[api,selection,position.offset,request]);
   const state = read?.request === request && read.api === api ? read.state : {};
-  useLayoutEffect(() => {bookmark?.remember(query,{selection,position},target);},[bookmark,query,selection,position,target]);
+  useLayoutEffect(() => {
+    if (!skillUuid(linked)) bookmark?.remember(query,{selection,position},target);
+  },[bookmark,query,selection,position,target,linked]);
+  useLayoutEffect(()=>{
+    if (!editor || !locating || !linked || !state.data) return;
+    const location = locateSkill(state.data,position,linked);
+    if (location.kind==='found') {
+      setLocating(false);
+      setOpen({id:linked,target,query,zero:target ? target.draft==='zero' : params.get('draft')==='zero'});
+    } else if (location.kind==='next') {
+      move(location.position);
+    } else {
+      setLocating(false);
+      setMessage('The linked skill was not found within the available inventory pages.');
+    }
+  },[editor,locating,linked,state.data,target,position,query]);
+  useLayoutEffect(()=>{
+    if (open || !focus.current || (!state.data && !state.error)) return;
+    (document.getElementById('edit-'+focus.current) ?? result.current)?.focus();
+    focus.current='';
+  },[open,state]);
+  function refresh() {
+    setOpen(undefined);
+    setBrowse(current=>({...current,request:current.request+1}));
+  }
+  function close(outcome='',confirmed=false) {
+    focus.current=open?.id ?? '';
+    setMessage(outcome);
+    setOpen(undefined);
+    if (confirmed) refresh();
+  }
   function select(selection:Selection) {
     setBrowse(current => {
       const changed = changeSelection(current,selection);
@@ -126,27 +180,31 @@ export function Skills({query,target,api,pending,returnToVacancies,bookmark,reco
     setBrowse(current => current === browse && next !== position ? {...current,position:next,request:request+1} : current);
   }
   return <div id="skills-view">
-    <AssessmentLink query={query} target={target} returnToVacancies={returnToVacancies}/>
+    {skillUuid(linked) && <AssessmentLink query={query} target={target} returnToVacancies={returnToVacancies}/> }
+    <p ref={result} role="status" tabIndex={-1}>{locating && !state.error?'Locating linked skill…':message}</p>
+    {locating && <button type="button" onClick={()=>setLocating(false)}>Stop locating skill</button>}
     <div className="skills-controls">
-      <label>Sample profile<select value={selection.scope} onChange={event => {
+      <label>Sample profile<select disabled={Boolean(open) || locating} value={selection.scope} onChange={event => {
         if (Object.hasOwn(scopes,event.target.value)) select({...selection,scope:event.target.value as Scope});
       }}>
         {Object.entries(scopes).map(([scope,name]) => <option key={scope} value={scope}>{name}</option>)}
       </select></label>
-      <label>View<select value={selection.mode} onChange={event => {
+      <label>View<select disabled={Boolean(open) || locating} value={selection.mode} onChange={event => {
         if (Object.hasOwn(modes,event.target.value)) select({...selection,mode:event.target.value as Mode});
       }}>
         {Object.entries(modes).map(([mode,name]) => <option key={mode} value={mode}>{name}</option>)}
       </select></label>
     </div>
     {recovery ? <RecoveryPanel recovery={recovery} notice={notice} listLoading={!state.data && !state.error}
-      onResolved={() => setBrowse(current => ({...current,request:current.request+1}))}/> : <PendingMessage notice={notice}/>}
+      onResolved={()=>{setMessage('');refresh();}}/> : <PendingMessage notice={notice}/>}
     <p>Frequency counts distinct Interested vacancies in this sample that list the skill as an applicant requirement.
       Partial evidence shows a lower bound (≥). Unknown is not zero.</p>
     <p>Standalone source mentions, negated requirements and display-only competencies do not count as requirement demand.
       Missing or partial evidence can omit requirements. Historical text is not scanned to fill these gaps.</p>
     <p>The selected sample does not represent the whole job market. Your assessments are private and shared across your profiles.</p>
     <SkillsResults state={state} mode={selection.mode} position={position} notice={notice} move={move}
+      editing={editor && {service:editor,scope:selection.scope,open,locating:locating && !state.error,close,
+        edit:id=>{setMessage('');setOpen({id,zero:false});}}}
       reload={() => setBrowse(current => current === browse ? {...current,request:request+1} : current)}/>
   </div>;
 }

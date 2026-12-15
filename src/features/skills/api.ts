@@ -36,10 +36,13 @@ export function changeSelection(current:BrowsePosition,selection:Selection):Brow
 }
 
 export function createSkillsBookmark() {
+  const consumed = new Set<string>();
   let last: {query:string;value:BrowsePosition} | undefined;
   return {
+    consumed(query:string) { return consumed.has(query); },
+    consume(query:string) { consumed.add(query); },
     restore(query:string,target?:AssessmentTarget):BrowsePosition {
-      if (!target && last?.query === query) return last.value;
+      if (!target && last && (last.query === query || consumed.has(query))) return last.value;
       return {selection:initialSelection(query,target),position:firstPage};
     },
     remember(query:string,value:BrowsePosition,target?:AssessmentTarget) {
@@ -57,6 +60,13 @@ export function changePage(position:Position, direction:'previous'|'next', next:
   }
   return next === null || next <= position.offset || next > maxOffset ? position :
     {offset:next,visited:[...position.visited,position.offset]};
+}
+
+export function locateSkill(page:SkillsPage,position:Position,id:string) {
+  if (page.rows.some(row=>row.id===id)) return {kind:'found'} as const;
+  const next = changePage(position,'next',page.nextOffset);
+  if (next===position) return {kind:'missing'} as const;
+  return {kind:'next',position:next} as const;
 }
 
 export type SkillRow = {

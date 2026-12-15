@@ -233,7 +233,7 @@ test('assessment intent can reach Skills and return without reserving or submitt
 });
 
 test('actual React renders controls, table, retained notice, linked intent, safe content and error/empty states',async t => {
-  const urls = ['Skills.tsx','recovery/RecoveryPanel.tsx']
+  const urls = ['Skills.tsx','recovery/RecoveryPanel.tsx','editor/Editor.tsx']
     .map(name => new URL('../../src/features/skills/' + name,import.meta.url));
   const sources = new Map(await Promise.all(urls.map(async url => {
     const file = fileURLToPath(url);
@@ -280,7 +280,7 @@ test('actual React renders controls, table, retained notice, linked intent, safe
   assert.match(pagination,/>Previous</);
   assert.match(pagination,/>Next</);
   assert.match(renderToStaticMarkup(createElement(Skills,{query:'?skillProfile=ALL&assess='+skillId,
-    target:{profile:'alex-at',skillId,draft:'zero'}, api:env.runtime.api,pending:env.runtime.pending,returnToVacancies(){}})),/Zero was selected as a draft/);
+    target:{profile:'alex-at',skillId,draft:'zero'}, api:env.runtime.api,pending:env.runtime.pending,returnToVacancies(){}})),/Zero draft requested/);
   const shell = renderToStaticMarkup(createElement(Skills,{query:'?skillProfile=ALL',api:env.runtime.api,
     pending:env.runtime.pending,returnToVacancies(){}}));
   for (const assertion of [/Sample profile/,/View/,/value="ALL" selected=""/,/Loading skills/,/Unconfirmed skill save/]) assert.match(shell,assertion);
