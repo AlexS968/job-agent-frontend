@@ -1,10 +1,11 @@
 import {useLayoutEffect,useRef,useState} from 'react';
+import {skillUuid} from '../../../api/released-write-validation.mjs';
 import {runRead} from '../../../api/read-lifecycle.ts';
 import type {ReadState} from '../../../api/read-lifecycle.ts';
 import {assessmentLabel,classificationLabels} from '../assessment.ts';
 import {language} from '../recovery/contract.ts';
 import {draftFor,numeric,readHistory} from './model.ts';
-import type {Assessment,Draft,Editor} from './model.ts';
+import type {Assessment,Draft,Editor,EditorRow} from './model.ts';
 import type {SkillRow,Scope} from '../api.ts';
 import type {AssessmentTarget} from '../../../app/assessment-target.ts';
 
@@ -62,7 +63,7 @@ function History({editor,data}:{editor:Editor;data:Assessment}) {
   </details>;
 }
 
-const suggestions:Record<string,string> = {NONE:'0',BASIC:'1 or 2',GOOD:'2 or 3',EXCELLENT:'3 or 4'};
+
 export function Fields({data,draft,update,disabled}:{
   data:Assessment;draft:Draft;update:(draft:Draft)=>void;disabled:boolean;
 }) {
@@ -84,8 +85,7 @@ export function Fields({data,draft,update,disabled}:{
     <legend>Owner assessment</legend>
     {data.legacyZeroBlocked && <p>Zero was not prefilled because a previous assessment exists. Review it before choosing a level.</p>}
     {legacy && <p>Previous assessment: {assessmentLabel({kind,legacy,v2:null})}</p>}
-    {numeric(kind) && !data.original.level && typeof old==='string' && Object.hasOwn(suggestions,old) &&
-      (!legacy?.scale || legacy.scale==='PROFICIENCY_V1') && <p>Previous scale hint: {suggestions[old]}. Choose your own assessment.</p>}
+    {data.suggestions.length>0 && <p>Suggested from {String(old)}: {data.suggestions.join(' or ')}. Choose a level and save to confirm.</p>}
     {select('classification','H/S classification',Object.keys(classificationLabels),'Automatic',Object.values(classificationLabels))}
     {numeric(kind) && <>
       {select('level','My assessment',['0','1','2','3','4'],'Not assessed',scoreLevels.map(([name],i)=>i+' — '+name))}
@@ -104,21 +104,43 @@ export function Fields({data,draft,update,disabled}:{
   </fieldset>;
 }
 
+export function LineageReview({data,confirmed,change,disabled}:{
+  data:Assessment;confirmed:boolean;change:(value:boolean)=>void;disabled:boolean;
+}) {
+  return <section aria-label="Dictionary remap">
+    <p>Review all previous assessments. Resolve conflicting values yourself. Split siblings keep their assessments.</p>
+    <ul>{data.lineage.entries.map(({id,name,assessment})=><li key={id}>
+      <strong>{name}</strong> · {assessmentLabel({kind:data.row.kind,legacy:assessment,v2:null})}
+      <p>Original identity: {id}</p>
+      {typeof assessment.evidence==='string' && <p>{assessment.evidence}</p>}
+      {typeof assessment.years==='number' && <p>Years: {assessment.years}</p>}
+      {typeof assessment.version==='string' && <p>Exact version: {assessment.version}</p>}
+      {Array.isArray(assessment.from) && assessment.from.filter(skillUuid).map(source=>
+        <p key={source}>Earlier lineage: {source}</p>)}
+    </li>)}</ul>
+    {data.lineage.complete ? <label><input type="checkbox" checked={confirmed} disabled={disabled}
+      onChange={event=>change(event.target.checked)}/>I reviewed all prior assessments and confirm this target assessment.</label>
+      : <p role="alert">Incomplete lineage. Close and reopen the assessment before saving.</p>}
+  </section>;
+}
+
 type Controls = {editor:Editor;pending:boolean;close:(message?:string,confirmed?:boolean)=>void};
 function Form({editor,data,pending,close}:Controls & {data:Assessment}) {
+  const [confirmed,setConfirmed] = useState(false);
   const [draft,setDraft] = useState(()=>draftFor(data));
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState(data.zero?'Confirm zero with Save, or Cancel.':'');
   const submission = useRef<AbortController|null>(null);
   useLayoutEffect(()=>()=>submission.current?.abort(),[]);
-  const writable = data.active && !data.remap && editor.enabled() && !pending;
+  const writable = data.active && data.lineage.complete && editor.enabled() && !pending;
+  const canSave = writable && (!data.remap || confirmed);
   async function save() {
-    if (!writable || submission.current) return;
+    if (!canSave || submission.current) return;
     const controller = new AbortController();
     submission.current = controller;
     setBusy(true);
     try {
-      await editor.save(data,draft,controller.signal);
+      await editor.save(data,draft,controller.signal,confirmed);
       if (!controller.signal.aborted) close('Assessment saved. Comparisons may remain pending or stale until the next successful evening batch.',true);
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -131,20 +153,20 @@ function Form({editor,data,pending,close}:Controls & {data:Assessment}) {
     }
   }
   return <>
-    <Fields data={data} draft={draft} update={setDraft} disabled={!writable || busy}/>
+    <Fields data={data} draft={draft} update={next=>{setDraft(next);setConfirmed(false);}} disabled={!writable || busy}/>
     {!data.active && <p>Inactive skill. Assessment is read-only.</p>}
-    {data.remap && <p>Explicit lineage confirmation is required before editing.</p>}
+    {data.remap && <LineageReview data={data} confirmed={confirmed} change={setConfirmed} disabled={!writable || busy}/>}
     {pending && !busy && <p>Resolve the saved operation before another save.</p>}
     {!editor.enabled() && <p>Saving is unavailable.</p>}
     <p role="status">{busy?'Saving…':message}</p>
-    <button type="button" disabled={!writable || busy} onClick={()=>void save()}>Save</button>
+    <button type="button" disabled={!canSave || busy} onClick={()=>void save()}>Save</button>
     <button type="button" disabled={busy} onClick={()=>close()}>Cancel</button>
     <History data={data} editor={editor}/>
   </>;
 }
 
-export function InlineEditor({row,scope,target,zero,query,...controls}:Controls & {
-  row:SkillRow;scope:Scope;target?:AssessmentTarget;zero:boolean;query?:string;
+export function InlineEditor({row,scope,target,zero,query,columns=5,...controls}:Controls & {
+  row:EditorRow;columns?:number;scope:Scope;target?:AssessmentTarget;zero:boolean;query?:string;
 }) {
   const [state,setState] = useState<ReadState<Assessment>>({});
   const [attempt,retry] = useState(0);
@@ -155,7 +177,7 @@ export function InlineEditor({row,scope,target,zero,query,...controls}:Controls 
     return runRead(signal=>load(row,scope,signal,target,zero,query),setState,
       ()=>'Could not verify this assessment or link. Retry or reopen from the current vacancy.');
   },[load,row,scope,target,zero,query,attempt]);
-  return <tr className="skill-editor-row"><td colSpan={5}>
+  return <tr className="skill-editor-row"><td colSpan={columns}>
     <h2 tabIndex={-1} ref={heading}>{row.name}</h2>
     {state.data?<Form data={state.data} {...controls}/>:<>
       <p role="status">{state.error ?? 'Reading assessment…'}</p>
