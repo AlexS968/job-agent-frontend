@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { routes } from './navigation.ts';
 import type { Route } from './navigation.ts';
-import { useApplication } from './context';
+import { useApplication } from './context.tsx';
+import { Vacancies } from '../features/vacancies/Vacancies.tsx';
 
 const labels: Record<Route, string> = {vacancies: 'Vacancies', skills: 'Skills', 'source-report': 'Source Report', 'market-analysis': 'Market Analysis'};
 const increments: Record<Route, string> = {vacancies: 'UI-2', skills: 'UI-3', 'source-report': 'UI-4', 'market-analysis': 'UI-4'};
-export function App() {
+export function App({storage}: {storage: Storage}) {
   const {runtime, session, navigation, loading} = useApplication();
   const [actionError, setActionError] = useState('');
   const signedIn = session.state === 'active';
@@ -39,10 +40,13 @@ export function App() {
         <button type="button" aria-pressed={navigation.profile === 'alex-at'} onClick={() => runtime.navigation.setProfile('alex-at')}>Austria</button>
       </nav>}
       <section id={navigation.route + '-outlet'} aria-labelledby="screen-heading"
-        key={session.generation + ':' + navigation.profile + ':' + navigation.route}>
+        key={session.generation + ':' + session.owner + ':' + navigation.route +
+          (navigation.route === 'vacancies' ? '' : ':' + navigation.profile)}>
         <h1 id="screen-heading">{labels[navigation.route]}</h1>
+        {navigation.route === 'vacancies' ? <Vacancies storage={storage} profile={navigation.profile} api={runtime.api}/> : <>
         <p className="caveat">This shared-shell candidate is not a production screen migration.</p>
         <p>{labels[navigation.route]} rendering will be connected in {increments[navigation.route]}. No screen data is loaded by this placeholder.</p>
+        </>}
       </section>
     </>}
   </main>;

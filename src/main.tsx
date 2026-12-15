@@ -8,7 +8,8 @@ import './app/style.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('The application mount point is missing.');
+const storage = acquireSessionStorage(window);
 const runtime = createRuntime({request: (url, init) => fetch(url, init), host: window, events: window,
-  storage: acquireSessionStorage(window),
+  storage,
   channel: typeof BroadcastChannel === 'undefined' ? undefined : () => new BroadcastChannel('job-agent-session')});
-createRoot(root).render(<StrictMode><ApplicationProvider runtime={runtime}><App /></ApplicationProvider></StrictMode>);
+createRoot(root).render(<StrictMode><ApplicationProvider runtime={runtime}><App storage={storage} /></ApplicationProvider></StrictMode>);
