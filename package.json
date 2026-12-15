@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "typecheck": "tsc --noEmit",
-    "test": "npm run test:imported && npm run test:foundation && npm run test:released-adapters && npm run test:shared && npm run test:vacancies && npm run test:decisions && npm run test:comparison && npm run test:skills-browse && npm run test:skills-recovery && npm run test:skills-editor",
+    "test": "npm run test:imported && npm run test:foundation && npm run test:released-adapters && npm run test:shared && npm run test:vacancies && npm run test:decisions && npm run test:comparison && npm run test:skills-browse && npm run test:skills-recovery && npm run test:skills-editor && npm run test:skills-matching",
     "test:imported": "node --test infra/page/tests/*.test.js",
     "test:foundation": "node --test tests/*.test.mjs",
     "build": "vite build",
@@ -21,7 +21,8 @@
     "test:comparison": "node --test tests/ui2c/*.test.mjs",
     "test:skills-browse": "node --test tests/ui3a/*.test.mjs",
     "test:skills-recovery": "node --test tests/ui3b/*.test.mjs",
-    "test:skills-editor": "node --test tests/ui3c/*.test.mjs"
+    "test:skills-editor": "node --test tests/ui3c/*.test.mjs",
+    "test:skills-matching": "node --test tests/ui3d/*.test.mjs"
   },
   "dependencies": {
     "react": "19.3.1",

@@ -233,7 +233,7 @@ test('assessment intent can reach Skills and return without reserving or submitt
 });
 
 test('actual React renders controls, table, retained notice, linked intent, safe content and error/empty states',async t => {
-  const urls = ['Skills.tsx','recovery/RecoveryPanel.tsx','editor/Editor.tsx']
+  const urls = ['Skills.tsx','Priorities.tsx','recovery/RecoveryPanel.tsx','editor/Editor.tsx']
     .map(name => new URL('../../src/features/skills/' + name,import.meta.url));
   const sources = new Map(await Promise.all(urls.map(async url => {
     const file = fileURLToPath(url);

@@ -1,3 +1,5 @@
+import {activationCurrent} from './matching.ts';
+import {Priorities} from './Priorities.tsx';
 import {Fragment} from 'react';
 import {InlineEditor} from './editor/Editor.tsx';
 import type {Editor} from './editor/model.ts';
@@ -45,7 +47,7 @@ function resultMessage(state:ReadState<SkillsPage>, mode:Mode, offset:number) {
   return lines.join(' ');
 }
 
-type Open = {id:string;query?:string;target?:AssessmentTarget;zero:boolean};
+type Open = {id:string;priority?:boolean;query?:string;target?:AssessmentTarget;zero:boolean};
 type Editing = {service:Editor;scope:Scope;open?:Open;edit:(id:string)=>void;close:(message?:string)=>void;locating:boolean};
 
 export function SkillsResults({state,mode,position,notice,reload,move,editing}: {
@@ -82,7 +84,7 @@ export function SkillsResults({state,mode,position,notice,reload,move,editing}: 
             {editing && <td><button type="button" id={'edit-'+row.id} disabled={locked}
               aria-label={'Edit '+row.name} onClick={()=>editing.edit(row.id)}>Edit</button></td>}
           </tr>
-          {editing?.open?.id===row.id && <InlineEditor editor={editing.service} row={row} scope={editing.scope}
+          {editing?.open?.id===row.id && !editing.open.priority && <InlineEditor editor={editing.service} row={row} scope={editing.scope}
             query={editing.open.query} target={editing.open.target} zero={editing.open.zero} pending={Boolean(notice)} close={editing.close}/>}
           </Fragment>)}</tbody>
         </table>
@@ -127,6 +129,40 @@ export function Skills({query,target,api,pending,returnToVacancies,bookmark,reco
   const [open,setOpen] = useState<Open>();
   const [message,setMessage] = useState('');
   const focus = useRef('');
+  const priorities = useRef<HTMLDetailsElement>(null);
+  const [restoreRequest,setRestoreRequest] = useState<number>();
+  const activationResult = useRef<AbortSignal|null>(null);
+  const [activating,setActivating] = useState(false);
+  const activation = useRef<AbortController|null>(null);
+  useLayoutEffect(()=>()=>activation.current?.abort(),[editor]);
+  useLayoutEffect(()=>{
+    const signal = activationResult.current;
+    if (activating || !signal) return;
+    activationResult.current = null;
+    if (recovery && activationCurrent(signal,recovery.current)) result.current?.focus();
+  },[activating,recovery,message]);
+  async function activate() {
+    if (!editor || !recovery || activation.current || open || locating) return;
+    const controller = new AbortController();
+    activation.current = controller;
+    setActivating(true);
+    setMessage('Checking current account settings…');
+    try {
+      const outcome = await editor.activate(controller.signal);
+      if (!activationCurrent(controller.signal,recovery.current)) return;
+      activationResult.current = controller.signal;
+      setMessage(outcome==='activated'?'Matching enabled. Comparisons may still be pending.':'Matching is already enabled.');
+      refresh();
+    } catch (error) {
+      if (!activationCurrent(controller.signal,recovery.current)) return;
+      activationResult.current = controller.signal;
+      const uncertain = error instanceof Error && 'code' in error && error.code==='WRITE_UNCONFIRMED';
+      setMessage(uncertain?'Activation unconfirmed. Review the saved operation.':'Could not prepare activation. Check access and saved operations, then retry.');
+    } finally {
+      activation.current = null;
+      if (!controller.signal.aborted) setActivating(false);
+    }
+  }
   const result = useRef<HTMLParagraphElement>(null);
   const [browse,setBrowse] = useState<BrowseState>(() => ({
     ...((skillUuid(linked) ? undefined : bookmark?.restore(query,target)) ?? {selection:initialSelection(query,target),position:firstPage}),request:0,
@@ -157,15 +193,16 @@ export function Skills({query,target,api,pending,returnToVacancies,bookmark,reco
   },[editor,locating,linked,state.data,target,position,query]);
   useLayoutEffect(()=>{
     if (open || !focus.current || (!state.data && !state.error)) return;
-    (document.getElementById('edit-'+focus.current) ?? result.current)?.focus();
+    (document.getElementById(focus.current) ?? result.current)?.focus();
     focus.current='';
   },[open,state]);
   function refresh() {
+    setRestoreRequest(priorities.current?.open ? request+1 : undefined);
     setOpen(undefined);
     setBrowse(current=>({...current,request:current.request+1}));
   }
   function close(outcome='',confirmed=false) {
-    focus.current=open?.id ?? '';
+    focus.current=open ? (open.priority?'priority-':'edit-')+open.id : '';
     setMessage(outcome);
     setOpen(undefined);
     if (confirmed) refresh();
@@ -184,12 +221,12 @@ export function Skills({query,target,api,pending,returnToVacancies,bookmark,reco
     <p ref={result} role="status" tabIndex={-1}>{locating && !state.error?'Locating linked skill…':message}</p>
     {locating && <button type="button" onClick={()=>setLocating(false)}>Stop locating skill</button>}
     <div className="skills-controls">
-      <label>Sample profile<select disabled={Boolean(open) || locating} value={selection.scope} onChange={event => {
+      <label>Sample profile<select disabled={Boolean(open) || locating || activating} value={selection.scope} onChange={event => {
         if (Object.hasOwn(scopes,event.target.value)) select({...selection,scope:event.target.value as Scope});
       }}>
         {Object.entries(scopes).map(([scope,name]) => <option key={scope} value={scope}>{name}</option>)}
       </select></label>
-      <label>View<select disabled={Boolean(open) || locating} value={selection.mode} onChange={event => {
+      <label>View<select disabled={Boolean(open) || locating || activating} value={selection.mode} onChange={event => {
         if (Object.hasOwn(modes,event.target.value)) select({...selection,mode:event.target.value as Mode});
       }}>
         {Object.entries(modes).map(([mode,name]) => <option key={mode} value={mode}>{name}</option>)}
@@ -197,13 +234,22 @@ export function Skills({query,target,api,pending,returnToVacancies,bookmark,reco
     </div>
     {recovery ? <RecoveryPanel recovery={recovery} notice={notice} listLoading={!state.data && !state.error}
       onResolved={()=>{setMessage('');refresh();}}/> : <PendingMessage notice={notice}/>}
+    {editor && state.data?.v2Active===false && state.data.v2Revision && <section aria-label="Matching activation">
+      <p>Review previous assessments in the table. You can enable new skill matching before every skill is assessed.</p>
+      <button type="button" disabled={Boolean(open || notice || activating || locating) || !editor.enabled()}
+        onClick={()=>void activate()}>Enable new skill matching</button>
+    </section>}
+    {editor && (state.data?.v2Active || (restoreRequest===request && !state.data)) &&
+      <Priorities key={request} panel={priorities} restore={restoreRequest===request} editor={editor} scope={selection.scope}
+      locked={Boolean(open || locating)} pending={Boolean(notice)} selected={open?.priority?open.id:undefined}
+      open={id=>{setMessage('');setOpen({id,zero:false,priority:true});}} close={close}/>}
     <p>Frequency counts distinct Interested vacancies in this sample that list the skill as an applicant requirement.
       Partial evidence shows a lower bound (≥). Unknown is not zero.</p>
     <p>Standalone source mentions, negated requirements and display-only competencies do not count as requirement demand.
       Missing or partial evidence can omit requirements. Historical text is not scanned to fill these gaps.</p>
     <p>The selected sample does not represent the whole job market. Your assessments are private and shared across your profiles.</p>
     <SkillsResults state={state} mode={selection.mode} position={position} notice={notice} move={move}
-      editing={editor && {service:editor,scope:selection.scope,open,locating:locating && !state.error,close,
+      editing={editor && {service:editor,scope:selection.scope,open,locating:activating || (locating && !state.error),close,
         edit:id=>{setMessage('');setOpen({id,zero:false});}}}
       reload={() => setBrowse(current => current === browse ? {...current,request:request+1} : current)}/>
   </div>;

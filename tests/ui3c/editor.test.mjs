@@ -188,7 +188,7 @@ test('history follows short pages and preserves evidence and original lineage',a
 });
 
 test('actual React places the editor directly under the selected row and escapes typed history',async t=>{
-  const urls = ['Skills.tsx','editor/Editor.tsx','recovery/RecoveryPanel.tsx'].map(path=>new URL('../../src/features/skills/'+path,import.meta.url));
+  const urls = ['Skills.tsx','Priorities.tsx','editor/Editor.tsx','recovery/RecoveryPanel.tsx'].map(path=>new URL('../../src/features/skills/'+path,import.meta.url));
   const sources = new Map(await Promise.all(urls.map(async url=>{
     const file = fileURLToPath(url);
     const {code} = await transformWithOxc(await readFile(file,'utf8'),file,{jsx:{runtime:'automatic'}});
@@ -199,7 +199,7 @@ test('actual React places the editor directly under the selected row and escapes
   }});
   t.after(()=>hook.deregister());
   const {SkillsResults,Skills} = await import(urls[0]);
-  const {Fields,HistoryEntry} = await import(urls[1]);
+  const {Fields,HistoryEntry} = await import(urls[2]);
   const env = await setup(t);
   const data = await env.load();
   const html = render(h(SkillsResults,{mode:'demand',position:firstPage,state:{data:{rows:[row],nextOffset:null}},
