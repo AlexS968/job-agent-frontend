@@ -28,8 +28,10 @@ key = 'session:' + sessions.digest(token)
 
 
 class LocalStore:
-    item = dict(pk=key, status='ACTIVE', issuer=ISSUER, subject='c1-owner', owner=True,
-                expires=int(time.time())+1800, accessExpires=int(time.time())+1800, csrf='local-csrf')
+    def __init__(self):
+        expires = int(time.time()) + 1800
+        self.item = dict(pk=key, status='ACTIVE', issuer=ISSUER, subject='c1-owner', owner=True,
+                         expires=expires, accessExpires=expires, csrf='local-csrf')
 
     def get(self, name):
         return self.item if name == key else None

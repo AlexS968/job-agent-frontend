@@ -3,6 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {lstatSync,readdirSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {comparePaths} from './evidence.mjs';
 
 export const baseline='0e071ab2038dae228d9afeedff14bc9d5d4a4384';
 const roots=['src','infra','public'];
@@ -11,7 +12,7 @@ const pinned=name=>files.includes(name)||roots.some(root=>name===root||name.star
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 
 export function verifyApplicationInputs(root=process.cwd(),base=baseline){
-  const git=(...args)=>execFileSync('git',args,{cwd:root,stdio:['ignore','pipe','pipe']});
+  const git=(...args)=>execFileSync('/usr/bin/git',args,{cwd:root,stdio:['ignore','pipe','pipe']});
   try{git('cat-file','-e',base+'^{commit}');}
   catch{throw Error('Application baseline commit is unavailable: '+base);}
   const blob=oid=>git('cat-file','blob',oid);
@@ -48,10 +49,11 @@ export function verifyApplicationInputs(root=process.cwd(),base=baseline){
     }
   }
   for(const name of [...roots,...files])walk(name);
+  const names=[...expected.keys()].sort(comparePaths);
   function verify(map,layer){
-    assert.deepEqual([...map.keys()].sort(),[...expected.keys()].sort(),layer+' application file set changed');
+    assert.deepEqual([...map.keys()].sort(comparePaths),names,layer+' application file set changed');
     const manifest={};
-    for(const name of [...expected.keys()].sort()){
+    for(const name of names){
       const actual=map.get(name),original=expected.get(name);
       assert.equal(actual.mode,original.mode,layer+' application mode changed: '+name);
       let bytes=actual.bytes;

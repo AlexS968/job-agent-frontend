@@ -119,7 +119,8 @@ export async function launch(origin,token,out,guest) {
     await shot('sandbox');
     await send('Page.navigate',{url:'about:blank'});
     await wait('location.href==="about:blank" && document.readyState==="complete"');
-    await send('Fetch.enable',{patterns:[{urlPattern:'http://*'},{urlPattern:'https://*'}]});
+    // Pause all requests. The interceptor admits only the exact fixture origin.
+    await send('Fetch.enable');
     await size(1280);
     await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:'/tmp'},null);
     await send('Page.addScriptToEvaluateOnNewDocument',{source:

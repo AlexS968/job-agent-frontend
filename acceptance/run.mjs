@@ -22,7 +22,7 @@ const selected=process.argv.slice(2);
 assert.ok(selected.length && selected.every(name=>cases.includes(name)),'Specify fixture names');
 const {UI5_BACKEND,UI5_PYTHON,UI5_OUT}=process.env;
 assert.ok(UI5_BACKEND && UI5_OUT && UI5_PYTHON);
-const git=(...args)=>execFileSync('git',args,{encoding:'utf8'}).trim();
+const git=(...args)=>execFileSync('/usr/bin/git',args,{encoding:'utf8'}).trim();
 const frontend=git('rev-parse','HEAD');
 const out=resolve(UI5_OUT);
 await mkdir(out,{mode:0o700});
@@ -250,9 +250,9 @@ try{
     AWS_CONFIG_FILE:'/dev/null',AWS_SHARED_CREDENTIALS_FILE:'/dev/null'};
   assert.equal(git('-C',UI5_BACKEND,'rev-parse',backend+'^{commit}'),backend);
   const archive=join(temp,'backend.tar');
-  execFileSync('git',['-C',UI5_BACKEND,'archive','-o',archive,backend,'infra','src/main/resources/db']);
+  execFileSync('/usr/bin/git',['-C',UI5_BACKEND,'archive','-o',archive,backend,'infra','src/main/resources/db']);
   receipt.archive=await fileHash(archive);
-  execFileSync('tar',['-xf',archive,'-C',temp]);
+  execFileSync('/usr/bin/tar',['-xf',archive,'-C',temp]);
   for(const name of selected){
     try{
       assert.deepEqual(preflight(),receipt.preflight);
