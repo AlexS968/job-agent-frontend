@@ -1,0 +1,59 @@
+{
+  "previous_sha256": "4aa2366d7b60f4d84e764c90a3ec36569908269a0afb456242d29486afb282bd",
+  "candidate_sha256": "864dd32cbf751b56e2678926a3a6a39339081dcdd364fa19dcd0894bb5598246",
+  "upstream": {
+    "engine": "29.9.3",
+    "commit": "70efc0e",
+    "arch": "arm64",
+    "module": "github.com/moby/profiles/seccomp v0.2.4",
+    "url": "https://raw.githubusercontent.com/moby/moby/70efc0e/vendor/github.com/moby/profiles/seccomp/default.json",
+    "default_sha256": "785b2429264afba4d594320337cb17f144f3c7d51585f9805eef72e28f4f9334",
+    "candidate_sha256": "4aa2366d7b60f4d84e764c90a3ec36569908269a0afb456242d29486afb282bd",
+    "delta": {
+      "names": [
+        "clone",
+        "setns",
+        "unshare"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "comment": "UI5 browser-only namespace sandbox compatibility; Playwright documented approach"
+    }
+  },
+  "delta_from_official_default": [
+    {
+      "names": [
+        "clone",
+        "setns",
+        "unshare"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "comment": "UI5 browser-only namespace sandbox compatibility; Playwright documented approach"
+    },
+    {
+      "names": [
+        "chroot"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "comment": "UI5 namespace sandbox chroot compatibility; no container capability granted"
+    }
+  ],
+  "intermediate_profile": {
+    "sha256": "4aa2366d7b60f4d84e764c90a3ec36569908269a0afb456242d29486afb282bd",
+    "delta": {
+      "names": [
+        "clone",
+        "setns",
+        "unshare"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "comment": "UI5 browser-only namespace sandbox compatibility; Playwright documented approach"
+    }
+  },
+  "final_addition": {
+    "names": [
+      "chroot"
+    ],
+    "action": "SCMP_ACT_ALLOW",
+    "comment": "UI5 namespace sandbox chroot compatibility; no container capability granted"
+  }
+}

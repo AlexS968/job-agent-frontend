@@ -22,6 +22,7 @@
     "test:skills-browse": "node --test tests/ui3a/*.test.mjs",
     "test:skills-recovery": "node --test tests/ui3b/*.test.mjs",
     "test:skills-editor": "node --test tests/ui3c/*.test.mjs",
+    "acceptance": "node acceptance/run.mjs",
     "test:reports": "node --test tests/ui4/*.test.mjs",
     "test:skills-export": "node --test tests/ui3e/*.test.mjs",
     "test:skills-matching": "node --test tests/ui3d/*.test.mjs"
