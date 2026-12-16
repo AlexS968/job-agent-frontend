@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {binary,verifyIdentity,verifyIsolation,sha} from './isolation.mjs';
 import {interception} from './interception.mjs';
-import {capture,seal} from './evidence.mjs';
+import {capture,comparePaths,seal} from './evidence.mjs';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -88,6 +88,24 @@ test('unrelated cancellation, denial, redirects, non-cancellation and other erro
     assert.equal((await protocol(delta)).tolerated,false);
   }
 });
+test('manifest paths use code unit order even for non-ASCII names and repeated prefixes',()=>{
+  const paths=['a/𐀀','a/ä','a/10','a/2','a/Ａ','a','A','a/10'];
+  assert.deepEqual(paths.sort(comparePaths),['A','a','a/10','a/10','a/2','a/ä','a/𐀀','a/Ａ']);
+});
+
+test('intercepted requests require the exact fixture origin, including scheme and port',async()=>{
+  const calls=[];
+  const origin='http://127.0.0.1:8123';
+  const monitor=interception(origin,async(method,params)=>calls.push([method,params.requestId]));
+  for(const [requestId,url] of [origin+'/session','https://127.0.0.1:8123/','http://127.0.0.1:8124/',
+    'https://example.invalid/','data:text/plain,example'].entries()){
+    monitor.observe({method:'Fetch.requestPaused',params:{requestId,request:{url}}});
+  }
+  assert.deepEqual(await monitor.finish(),[]);
+  assert.deepEqual(calls,[['Fetch.continueRequest',0],['Fetch.failRequest',1],['Fetch.failRequest',2],
+    ['Fetch.failRequest',3],['Fetch.failRequest',4]]);
+});
+
 test('phase snapshot bytes match their manifest and cannot overwrite prior evidence',async()=>{
   const out=await mkdtemp(join(tmpdir(),'ui5-static-'));
   try{
