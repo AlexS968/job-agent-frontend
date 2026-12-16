@@ -1,10 +1,8 @@
 # Job Agent AI Frontend
 
-UI-1 implements the shared React shell, single cookie-session owner, protected
-transport and retained-write compatibility layer. Full Vacancies, Skills and report
-rendering have **not** been migrated. Authenticated outlets are explicit placeholders;
-they do not list vacancies or save assessments automatically. The candidate remains
-foundation-only and ineligible for production promotion.
+Vacancies, Skills, Source Report and Market Analysis use React and TypeScript
+with one cookie-session owner, protected transport and retained-write compatibility
+layer. Foundation remains ineligible for production promotion.
 
 ## Local development and checks
 
@@ -49,11 +47,11 @@ Create directories when their first implementation arrives, not as empty placeho
 | Area | Ownership |
 | --- | --- |
 | `src/app/` | React shell, screen navigation and active profile. Screens communicate through the shell. |
-| `src/session/` | One session owner for every React screen and legacy report; identity, CSRF, expiration and logout lifecycle. |
+| `src/session/` | One session owner for all four React screens; identity, CSRF, expiration and logout lifecycle. |
 | `src/api/` | Shared transport using that session; common read cancellation/error handling and exact write/recovery contracts. |
-| `src/features/vacancies/` (planned) | Vacancies React screen; no direct access to Skills internals. |
-| `src/features/skills/` (planned) | Skills React screen; no separate session or independent write transport. |
-| `src/legacy/source-report/`, `src/legacy/market-analysis/` (planned) | Each legacy report owns only its dedicated DOM mount and a mount/dispose adapter. |
+| `src/features/vacancies/` | Vacancies React screen; no direct access to Skills internals. |
+| `src/features/skills/` | Skills React screen; no separate session or independent write transport. |
+| `src/features/reports/` | Native React Source Report, diagnostics and Market Analysis with independent protected reads. |
 
 There is one React entry, `src/main.tsx`, with `StrictMode`. The foundation uses
 Vite's JSX/TypeScript build and strict TypeScript checking, without a router framework or
@@ -87,14 +85,11 @@ rebase uncertain requests. Preserve the `job-agent-vacancy-sort` preference key,
 its existing storage location and format. Logout/account changes fence late
 responses across all screens.
 
-Legacy reports receive session/transport and profile from the shell; they must not
-create their own auth flow. Their disposer removes listeners, aborts reads, releases
-subscriptions/timers and clears only their owned mount. Late callbacks must be fenced
-by the disposed instance/profile generation. Cleanup does not erase retained writes.
-React effect cleanup must tolerate StrictMode's setup/cleanup cycle.
-UI-1 implements shared session/transport/pending contracts; report disposal adapters
-will be implemented in UI-4. Full rendered auth/recovery acceptance belongs to UI-5.
-See [UI1_HANDOFF.md](docs/UI1_HANDOFF.md) for ownership, checks and remaining gates.
+UI-4 supersedes the earlier report mount/dispose plan. Both reports use the
+shell's authenticated outlet and transport. React cleanup cancels reads on
+selection or context changes without touching retained writes. Connected
+StrictMode and cross-screen acceptance belongs to UI-5.
+See [UI4_HANDOFF.md](docs/UI4_HANDOFF.md) for the report contracts.
 
 ## Static artifact and CI
 

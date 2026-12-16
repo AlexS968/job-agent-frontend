@@ -1,3 +1,6 @@
+import {SourceReport} from '../features/reports/SourceReport.tsx';
+import {MarketAnalysis} from '../features/reports/MarketAnalysis.tsx';
+import {defaults} from '../features/reports/reads.ts';
 import {createEditor} from '../features/skills/editor/model.ts';
 import type {VacancyBookmark} from '../features/vacancies/Vacancies.tsx';
 import {createSkillsRecovery} from '../features/skills/recovery/coordinator.ts';
@@ -12,10 +15,14 @@ import { createDecisions } from '../features/vacancies/decisions/coordinator.ts'
 import { Vacancies } from '../features/vacancies/Vacancies.tsx';
 
 const labels: Record<Route, string> = {vacancies: 'Vacancies', skills: 'Skills', 'source-report': 'Source Report', 'market-analysis': 'Market Analysis'};
-const increments: Record<Route, string> = {vacancies: 'UI-2', skills: 'UI-3', 'source-report': 'UI-4', 'market-analysis': 'UI-4'};
 export function App({storage}: {storage: Storage}) {
   const {runtime, session, navigation, loading} = useApplication();
+  useLayoutEffect(()=>{
+    document.title='Job Agent '+labels[navigation.route];
+  },[navigation.route]);
   const [actionError, setActionError] = useState('');
+  const [reportFilters,setReportFilters] = useState(defaults);
+  useLayoutEffect(()=>setReportFilters(defaults),[session.owner,session.generation]);
   const signedIn = session.state === 'active';
   const decisions = useMemo(() => createDecisions({
     profile: navigation.profile, api: runtime.api, pending: runtime.pending,
@@ -73,10 +80,9 @@ export function App({storage}: {storage: Storage}) {
         <h1 id="screen-heading">{labels[navigation.route]}</h1>
         {navigation.route === 'vacancies' ? <Vacancies bookmark={vacancyBookmark} storage={storage} profile={navigation.profile} api={runtime.api} decisions={decisions} overrides={overrides}/> :
           navigation.route === 'skills' ? <Skills editor={editor} key={navigation.generation} query={navigation.query} target={assessment} bookmark={skillsBookmark}
-            api={runtime.api} pending={runtime.pending} recovery={recovery} returnToVacancies={() => runtime.navigation.navigate('vacancies')}/> : <>
-        <p className="caveat">This shared-shell candidate is not a production screen migration.</p>
-        <p>{labels[navigation.route]} rendering will be connected in {increments[navigation.route]}. No screen data is loaded by this placeholder.</p>
-        </>}
+            api={runtime.api} pending={runtime.pending} recovery={recovery} returnToVacancies={() => runtime.navigation.navigate('vacancies')}/> :
+          navigation.route === 'source-report' ? <SourceReport key={navigation.generation} api={runtime.api} profile={navigation.profile}
+            filters={reportFilters} change={setReportFilters}/> : <MarketAnalysis key={navigation.generation} api={runtime.api}/>}
       </section>
     </>}
   </main>;
