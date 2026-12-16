@@ -36,6 +36,7 @@ export function createTransport(session: SessionOwner, navigation: Navigation, p
   return {
     cancel: () => recovery.cancel(),
     isSubmitting: (value:PendingLease) => writes.has(value.key),
+    writing: () => writes.size > 0,
     writeVersion: () => writeRevision,
     subscribeWrites(listener:() => void) {
       writeListeners.add(listener);

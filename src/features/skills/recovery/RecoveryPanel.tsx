@@ -21,7 +21,8 @@ export function DiscardConfirmation({keep,discard}: {keep:()=>void; discard:()=>
   </fieldset>;
 }
 
-export function RecoveryPanel({recovery,notice,onResolved,listLoading}: {
+export function RecoveryPanel({recovery,notice,onResolved,listLoading,onActivationRead}: {
+  onActivationRead?:(loading:boolean)=>void;
   recovery:SkillsRecovery; notice:PendingNotice; listLoading:boolean; onResolved:()=>void;
 }) {
   const operation = recovery.discover();
@@ -38,6 +39,9 @@ export function RecoveryPanel({recovery,notice,onResolved,listLoading}: {
   const waiting = lease?.request.action === 'skills_v2_activate' && listLoading;
   const sameConfirmation = lease !== undefined && sameLease(lease,confirmation);
   const visibleInspection = lease && inspection && sameLease(lease,inspection.lease) ? inspection.state : undefined;
+  const readingActivation = lease?.request.action === 'skills_v2_activate' && Boolean(visibleInspection &&
+    !visibleInspection.data && !visibleInspection.error);
+  useLayoutEffect(()=>{ onActivationRead?.(readingActivation); },[onActivationRead,readingActivation]);
   const visibleMessage = message && (sameLease(lease,message.lease) || message.done && operation.kind === 'empty') ? message.text : '';
   const leaseBytes = lease?.serialized;
 

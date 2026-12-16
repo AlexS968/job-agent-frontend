@@ -100,6 +100,6 @@ export function createSkillsRecovery(runtime:ApplicationRuntime, overrides:Pick<
     }
   }
   return {current,discover,canWrite,submitting,retry,discard,readback,
-    subscribe:runtime.api.subscribeWrites,version:runtime.api.writeVersion};
+    writing:runtime.api.writing,subscribe:runtime.api.subscribeWrites,version:runtime.api.writeVersion};
 }
 export type SkillsRecovery = ReturnType<typeof createSkillsRecovery>;

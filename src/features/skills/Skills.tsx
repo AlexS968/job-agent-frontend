@@ -1,6 +1,7 @@
 import {activationCurrent} from './matching.ts';
 import {Priorities} from './Priorities.tsx';
-import {Fragment} from 'react';
+import {createExport} from './export.ts';
+import {Fragment,useMemo} from 'react';
 import {InlineEditor} from './editor/Editor.tsx';
 import type {Editor} from './editor/model.ts';
 import {RecoveryPanel} from './recovery/RecoveryPanel.tsx';
@@ -170,10 +171,19 @@ export function Skills({query,target,api,pending,returnToVacancies,bookmark,reco
   const {selection,position,request} = browse;
   useSyncExternalStore(recovery?.subscribe ?? emptySubscribe,recovery?.version ?? zero,zero);
   const notice = pendingNotice(pending);
+  const [readingActivation,setReadingActivation] = useState(false);
+  const exporter = useMemo(()=>createExport(api,selection.scope,
+    ()=>Boolean(recovery?.current() && !recovery.writing())),[api,selection.scope,recovery]);
+  const download = useSyncExternalStore(exporter.subscribe,exporter.status,exporter.status);
+  // Writes take precedence. Invalidate synchronously at submission and settlement.
+  useLayoutEffect(()=>recovery?.subscribe(exporter.clear),[exporter,recovery]);
+  useLayoutEffect(()=>exporter.clear,[exporter]);
   const [read,setRead] = useState<{request:number;api:typeof api;state:ReadState<SkillsPage>}>();
-  useLayoutEffect(() => loadSkillsPage(api,selection,position.offset,state => {
-    setRead({request,api,state});
-  }),[api,selection,position.offset,request]);
+  useLayoutEffect(() => {
+    // Inventory and demand share one read slot. Completed downloads no longer use it.
+    exporter.interruptForListRead();
+    return loadSkillsPage(api,selection,position.offset,state => setRead({request,api,state}));
+  },[api,selection,position.offset,request,exporter]);
   const state = read?.request === request && read.api === api ? read.state : {};
   useLayoutEffect(() => {
     if (!skillUuid(linked)) bookmark?.remember(query,{selection,position},target);
@@ -232,11 +242,21 @@ export function Skills({query,target,api,pending,returnToVacancies,bookmark,reco
         {Object.entries(modes).map(([mode,name]) => <option key={mode} value={mode}>{name}</option>)}
       </select></label>
     </div>
-    {recovery ? <RecoveryPanel recovery={recovery} notice={notice} listLoading={!state.data && !state.error}
+    <section aria-label="Assessment export">
+      <p id="export-note">Includes all inventory rows, including retained identities. Vacancy frequency is not included.
+        Unconfirmed local saves are not exported as confirmed assessments.</p>
+      <button type="button" aria-describedby="export-note" disabled={!recovery || recovery.writing() || download.busy ||
+        activating || readingActivation || locating || (!state.data && !state.error)}
+        onClick={()=>void exporter.start()}>Copy assessments</button>
+      <p role="status" aria-live="polite">{download.message}</p>
+      {download.url && <a href={download.url} download="skills-assessments.tsv">Download complete TSV</a>}
+    </section>
+    {recovery ? <RecoveryPanel recovery={recovery} notice={notice} onActivationRead={setReadingActivation}
+      listLoading={download.busy || (!state.data && !state.error)}
       onResolved={()=>{setMessage('');refresh();}}/> : <PendingMessage notice={notice}/>}
     {editor && state.data?.v2Active===false && state.data.v2Revision && <section aria-label="Matching activation">
       <p>Review previous assessments in the table. You can enable new skill matching before every skill is assessed.</p>
-      <button type="button" disabled={Boolean(open || notice || activating || locating) || !editor.enabled()}
+      <button type="button" disabled={Boolean(open || notice || activating || locating || download.busy) || !editor.enabled()}
         onClick={()=>void activate()}>Enable new skill matching</button>
     </section>}
     {editor && (state.data?.v2Active || (restoreRequest===request && !state.data)) &&
