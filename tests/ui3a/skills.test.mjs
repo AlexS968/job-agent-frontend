@@ -290,6 +290,9 @@ test('actual React renders controls, table, retained notice, linked intent, safe
     pending:env.runtime.pending,bookmark:demandBookmark,returnToVacancies(){}}));
   assert.match(demandShell,/value="demand" selected=""/);
   for (const markup of [shell,demandShell]) {
+    assert.match(markup,/Copy assessments/);
+    assert.match(markup,/Vacancy frequency is not included/);
+    assert.doesNotMatch(markup,/Download complete TSV/);
     for (const guidance of [/distinct Interested vacancies in this sample/,/Standalone source mentions/,
       /negated requirements/,/display-only competencies/,/Missing or partial evidence can omit requirements/,
       /Historical text is not scanned/,/does not represent the whole job market/,
