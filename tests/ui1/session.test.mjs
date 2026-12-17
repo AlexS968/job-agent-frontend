@@ -59,3 +59,21 @@ test('session expiry clears owner and advances generation', async () => {
   await new Promise(resolve => setTimeout(resolve, 1100));
   assert.equal(session.getSnapshot().owner, undefined); assert.ok(session.getSnapshot().generation > generation); stop();
 });
+
+test('session retry is offered after a failed check and cleared on a normal signed-out response', async () => {
+  let unavailable = true;
+  const session = createSessionOwner({events: new Browser(), request: async () => {
+    if (unavailable) throw TypeError('service unavailable');
+    return reply({state: 'ENDED'});
+  }});
+  const stop = session.connect();
+  await assert.rejects(session.ensure());
+  await tick();
+  assert.equal(session.getSnapshot().state, 'signed-out');
+  assert.equal(session.getSnapshot().checkFailed, true);
+  unavailable = false;
+  await session.ensure();
+  assert.equal(session.getSnapshot().state, 'signed-out');
+  assert.equal(session.getSnapshot().checkFailed, false);
+  stop();
+});

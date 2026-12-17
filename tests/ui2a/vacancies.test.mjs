@@ -7,7 +7,7 @@ import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {transformWithOxc} from 'vite';
 import {decodePage, readDetails, readError, startRead} from '../../src/features/vacancies/api.ts';
-import {readSort, saveSort, selectionFor, listUrl, changeFilter, dateRangeValid, filterKeys, initialPage, nextPage, previousPage} from '../../src/features/vacancies/selection.ts';
+import {readSort, saveSort, selectionFor, listUrl, changeFilter, dateRangeValid, filterKeys, initialPage, knownPages, nextPage, previousPage} from '../../src/features/vacancies/selection.ts';
 import {listenForDateCommit} from '../../src/features/vacancies/dateCommit.ts';
 import {grouped} from '../../src/features/vacancies/presentation.ts';
 import {createRuntime} from '../../src/app/runtime.ts';
@@ -364,4 +364,11 @@ test('date field teardown, reset and UNKNOWN cannot commit a discarded draft', (
   next.commit();
   assert.deepEqual(commits, []);
   cleanup();
+});
+
+test('numbered pages use the exact server offsets of short pages', () => {
+  const page = nextPage(nextPage(initialPage, 2), 5);
+  assert.deepEqual(knownPages(page, 8).map(position => position.offset), [0, 2, 5, 8]);
+  assert.deepEqual(knownPages(page, null).map(position => position.offset), [0, 2, 5]);
+  assert.deepEqual(knownPages(page, null)[1], {offset: 2, visited: [0]});
 });
