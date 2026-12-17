@@ -59,3 +59,8 @@ export function previousPage(position: PagePosition): PagePosition {
   const offset = position.visited.at(-1);
   return offset === undefined ? position : {offset, visited: position.visited.slice(0, -1)};
 }
+
+export function knownPages(position: PagePosition, continuation: number | null): PagePosition[] {
+  return [...position.visited.map((offset, index) => ({offset, visited: position.visited.slice(0, index)})),
+    position, ...(continuation === null ? [] : [nextPage(position, continuation)])];
+}

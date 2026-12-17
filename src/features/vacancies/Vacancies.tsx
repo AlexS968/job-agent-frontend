@@ -5,7 +5,7 @@ import type {ProtectedTransport} from '../../api/transport.ts';
 import {decodePage, record, rows, startRead, text} from './api.ts';
 import type {Page, ReadState} from './api.ts';
 import {grouped, sections} from './presentation.ts';
-import {changeFilter, collections, controls, dateRangeValid, filterKeys, initialPage, listUrl, nextPage, previousPage, readSort, saveSort, selectionFor} from './selection.ts';
+import {changeFilter, collections, controls, dateRangeValid, filterKeys, initialPage, knownPages, listUrl, nextPage, previousPage, readSort, saveSort, selectionFor} from './selection.ts';
 import type {Collection, Filter, Selection} from './selection.ts';
 import {listenForDateCommit} from './dateCommit.ts';
 import type {Decisions} from './decisions/coordinator.ts';
@@ -139,6 +139,10 @@ function Results({api, profile, selection, onRanked, decide, overrides,bookmark,
     </div>}
     {page && <nav className="pagination" aria-label="Vacancy pages">
       {visited.length > 0 && <button type="button" onClick={() => move(previousPage(position))}>Previous</button>}
+      {knownPages(position, page.nextOffset).map((entry, index) =>
+        <button key={entry.offset} type="button" aria-label={'Page ' + (index + 1)}
+          aria-current={entry.offset === offset ? 'page' : undefined}
+          disabled={entry.offset === offset} onClick={() => move(entry)}>{index + 1}</button>)}
       {page.nextOffset !== null && <button type="button" onClick={() => {
         if (page.nextOffset !== null) move(nextPage(position, page.nextOffset));
       }}>Next</button>}
@@ -157,19 +161,11 @@ const emptySubscription = () => () => {};
 const noRevision = () => 0;
 
 export function Vacancies({storage, profile, api, decisions, overrides,bookmark}: {bookmark?:VacancyBookmark; storage: Storage; profile: Profile; api: Pick<ProtectedTransport, 'read'>; decisions?: Decisions; overrides?:Overrides}) {
-  const [selection, select] = useState(() => (bookmark?.returnId && bookmark.selection) || selectionFor('CURRENT', readSort(storage)));
+  const [selection, select] = useState(() => bookmark?.selection ?? selectionFor('CURRENT', readSort(storage)));
   const [ranked, setRanked] = useState(false);
   const markRanked = useRef(() => setRanked(true)).current;
-  const [filterOpen, setFilterOpen] = useState(() => !globalThis.matchMedia?.('(max-width:640px)').matches);
   const [revision, bump] = useState(0);
   const [dateReset, resetDates] = useState(0);
-  useEffect(() => {
-    const narrow = globalThis.matchMedia?.('(max-width:640px)');
-    if (!narrow) return;
-    const resize = (event: MediaQueryListEvent) => setFilterOpen(!event.matches);
-    narrow.addEventListener('change', resize);
-    return () => narrow.removeEventListener('change', resize);
-  }, []);
   useSyncExternalStore(decisions?.subscribe ?? emptySubscription, decisions?.getSnapshot ?? noRevision, decisions?.getSnapshot ?? noRevision);
   const confirmed = decisions?.saveRevision() ?? 0;
   const refreshOnSave = decisionAffectsList(selection);
@@ -196,8 +192,7 @@ export function Vacancies({storage, profile, api, decisions, overrides,bookmark}
     <h2>{collections[selection.cohort]}</h2>
     {control('skills')}
     <p className="context">{country(profile)} evaluation profile — vacancy review</p>
-    <details open={filterOpen} onToggle={event => { if (event.target === event.currentTarget) setFilterOpen(event.currentTarget.open); }}>
-      <summary className="mobile-filter-summary">Filters ({active.length})</summary>
+    <section id="vacancy-filters" aria-label="Vacancy filters">
       <div className="primary-filters">{firstFilters.map(control)}</div>
       <details><summary>More filters ({active.length})</summary><div className="secondary-filters">
         {filterKeys.filter(key => key !== 'skills' && !firstFilters.includes(key)).map(control)}
@@ -212,7 +207,7 @@ export function Vacancies({storage, profile, api, decisions, overrides,bookmark}
         <p>Counts are distinct stored vacancies for this selection. Re-fetching an old vacancy does not make it new. The historical archive does not refresh old assessments. My decisions spans both collections.</p>
         <p>Unknown pay or work-country eligibility is not a confirmed exclusion. Owner decisions do not change selection criteria.</p>
       </details>
-    </details>
+    </section>
     <p className="caveat">Facts are source claims and may be unverified. Advertised location is not permission to work. Details retains evidence and uncertainty.</p>
     {confirmed > 0 && <p role="status">Decision saved. Earlier decisions remain in history.</p>}
     {decisions && <RecoveryPanel key={profile} service={decisions} overrides={overrides}

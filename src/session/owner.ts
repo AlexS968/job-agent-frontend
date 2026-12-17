@@ -3,7 +3,7 @@ import type { BrowserSession, Request } from './released-session.mjs';
 
 export interface SessionSnapshot {
   state: 'checking' | 'active' | 'signed-out'; owner?: string; generation: number;
-  message: string; logoutUnconfirmed: boolean;
+  message: string; logoutUnconfirmed: boolean; checkFailed?: boolean;
 }
 interface Channel {
   addEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
@@ -25,7 +25,7 @@ export function createSessionOwner(options: SessionOptions) {
     snapshot = {...snapshot, ...patch}; listeners.forEach(listener => listener());
   }
   function clear(message = '') {
-    publish({state: 'signed-out', owner: undefined, generation: snapshot.generation + 1, message, logoutUnconfirmed: false});
+    publish({state: 'signed-out', owner: undefined, generation: snapshot.generation + 1, message, logoutUnconfirmed: false, checkFailed: false});
   }
   function current() {
     if (!helper || !connections) throw Object.assign(Error('Session is not connected.'), {code: 'SESSION_ENDED'});
@@ -35,7 +35,7 @@ export function createSessionOwner(options: SessionOptions) {
     const selected = current(), epoch = lifecycle;
     try { return await selected.ensure(); }
     catch (error) {
-      if (epoch === lifecycle) publish({message: 'Session temporarily unavailable. Retry without replacing pending requests.'});
+      if (epoch === lifecycle) publish({checkFailed: true, message: 'Session temporarily unavailable. Retry without replacing pending requests.'});
       throw error;
     }
   }
@@ -69,7 +69,7 @@ export function createSessionOwner(options: SessionOptions) {
       restored(metadata) {
         if (epoch !== lifecycle) return;
         const owner = JSON.stringify([metadata.issuer, metadata.subject]);
-        publish({state: 'active', owner, generation: snapshot.generation + (owner !== snapshot.owner ? 1 : 0), message: '', logoutUnconfirmed: false});
+        publish({state: 'active', owner, generation: snapshot.generation + (owner !== snapshot.owner ? 1 : 0), message: '', logoutUnconfirmed: false, checkFailed: false});
       },
     });
     const channel = options.channel?.();

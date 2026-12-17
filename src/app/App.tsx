@@ -68,7 +68,7 @@ export function App({storage}: {storage: Storage}) {
     <p id="auth-state" role="status">{actionError || session.message || (session.state === 'checking' ? 'Checking session…' : '')}</p>
     {loading.returnNotice && <p id="sign-in-return-state" className="caveat" role="status">{loading.returnNotice}</p>}
     {loading.configError && <p className="warning" role="status">{loading.configError}</p>}
-    {!signedIn && session.state !== 'checking' && <button type="button" onClick={() => { void runtime.session.ensure().catch(() => {}); }}>Retry session check</button>}
+    {!signedIn && session.state !== 'checking' && session.checkFailed && <button type="button" onClick={() => { void runtime.session.ensure().catch(() => {}); }}>Retry session check</button>}
     {signedIn && <>
       {navigation.route !== 'skills' && <nav id="profiles" aria-label="Evaluation profile">
         <button type="button" aria-pressed={navigation.profile === 'alex-de'} onClick={() => runtime.navigation.setProfile('alex-de')}>Germany</button>
