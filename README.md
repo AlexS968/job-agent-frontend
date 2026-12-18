@@ -4,6 +4,10 @@ Vacancies, Skills, Source Report and Market Analysis use React and TypeScript
 with one cookie-session owner, protected transport and retained-write compatibility
 layer. Foundation remains ineligible for production promotion.
 
+The React header renders the brand mark as inline SVG. It requires no
+backend image route, additional asset file or CSP exception. Publish this
+version before retiring the legacy page assets in the backend.
+
 ## Local development and checks
 
 Use Node.js **24.10.0** (pinned in `.node-version` and `package.json`).
