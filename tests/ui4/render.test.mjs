@@ -40,7 +40,9 @@ test('shell renders reports only while signed in, keeps profile controls and fol
     provide({runtime,session:runtime.session.getSnapshot(),navigation:runtime.navigation.getSnapshot(),loading:runtime.getSnapshot()});
     return render(h(App,{storage}));
   }
-  assert.doesNotMatch(screen(),/report-days|Loading source counts/);
+  const landing=screen();
+  assert.match(landing, /<svg[^>]*viewBox="0 0 64 64"[^>]*aria-hidden="true"/);
+  assert.doesNotMatch(landing,/report-days|Loading source counts|asset=brand-icon/);
   t.after(runtime.mount());await runtime.session.ensure();
   const source=screen();
   for(const item of ['Period','Last 7 days','Last 30 days','All geographies','Germany','Austria','Remote Europe',
