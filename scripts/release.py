@@ -56,17 +56,26 @@ def bounded(path):
     return data
 
 
+def confined_path(directory, relative):
+    relative = Path(relative)
+    require(not relative.is_absolute() and '..' not in relative.parts, 'WORKFLOW_PATH_INVALID')
+    path = directory / relative
+    require(not directory.is_symlink() and path.resolve() == directory.resolve() / relative
+            and not path.is_symlink(), 'WORKFLOW_PATH_INVALID')
+    return path
+
+
 def prepare(dist, output, revision):
     require(hex_id(revision,40), 'INVALID_REVISION')
-    manifest = json.loads(bounded(dist/'.vite/manifest.json'))
+    manifest = json.loads(bounded(confined_path(dist, '.vite/manifest.json')))
     require(set(manifest) == {'index.html'}, 'ARTIFACT_MANIFEST_INVALID')
     entry = manifest['index.html']
     script, css = entry['file'], entry['css']
     require(isinstance(css,list) and len(css)==1 and
             re.fullmatch(r'assets/[A-Za-z0-9_-]+[.]js',script) and
             re.fullmatch(r'assets/[A-Za-z0-9_-]+[.]css',css[0]), 'ARTIFACT_MANIFEST_INVALID')
-    html = bounded(dist/'index.html')
-    bundle = {'index.html':html,'app.js':bounded(dist/script),'style.css':bounded(dist/css[0])}
+    html = bounded(confined_path(dist, 'index.html'))
+    bundle = {'index.html':html,'app.js':bounded(confined_path(dist, script)),'style.css':bounded(confined_path(dist, css[0]))}
     version = digest(encoded({'revision':revision,'assets':{name:digest(raw) for name,raw in bundle.items()}}))
     for name,file in (('app.js',script),('style.css',css[0])):
         original=('./'+file).encode()
@@ -84,32 +93,40 @@ def prepare(dist, output, revision):
 
 
 def load_release(directory, revision=None):
-    value=json.loads(bounded(directory/'release.json'))
+    value=json.loads(bounded(confined_path(directory, 'release.json')))
     require(isinstance(value,dict) and set(value)=={'revision','pointer'},'RELEASE_INVALID')
     require(hex_id(value['revision'],40) and (revision is None or value['revision']==revision),'RELEASE_REVISION_CHANGED')
     target=pointer(value['pointer'])
-    assets={name:bounded(directory/name) for name in NAMES}
+    assets={name:bounded(confined_path(directory, name)) for name in NAMES}
     require({name:digest(raw) for name,raw in assets.items()}==target['hashes'],'ASSET_HASH_CHANGED')
     return value,assets
 
 
 class Store:
     def __init__(self,bucket):
-        require(isinstance(bucket,str) and re.fullmatch(r'[a-z0-9.-]{3,63}',bucket),'BUCKET_INVALID')
+        require(isinstance(bucket, str) and re.fullmatch(r'[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]', bucket)
+                and '..' not in bucket, 'BUCKET_INVALID')
         self.bucket=bucket
 
-    def request(self,action,*args):
-        return subprocess.run(['aws','s3api',action,'--bucket',self.bucket,'--region','us-east-1',*args,
-                               '--output','json','--no-cli-pager'],capture_output=True,timeout=30)
+    @staticmethod
+    def asset_key(key):
+        return isinstance(key, str) and re.fullmatch(
+            r'frontend/versions/[a-f0-9]{64}/(?:index[.]html|app[.]js|style[.]css)', key) is not None
 
     def get(self,key):
+        require(key in ('last.json', 'active.json', 'frontend/pointer.json') or self.asset_key(key),
+                'RELEASE_KEY_INVALID')
         full=PREFIX+key
         with tempfile.TemporaryDirectory() as name:
             path=Path(name)/'object'
-            result=self.request('get-object','--key',full,str(path))
+            result=subprocess.run(['aws', 's3api', 'get-object', '--bucket='+self.bucket,
+                                   '--region=us-east-1', '--key='+full, '--output=json',
+                                   '--no-cli-pager', str(path)], capture_output=True, timeout=30)
             if result.returncode:
                 # A scoped exact-key listing proves absence, never an arbitrary 403.
-                listed=self.request('list-objects-v2','--prefix',full,'--max-keys','1')
+                listed=subprocess.run(['aws', 's3api', 'list-objects-v2', '--bucket='+self.bucket,
+                                       '--region=us-east-1', '--prefix='+full, '--max-keys=1',
+                                       '--output=json', '--no-cli-pager'], capture_output=True, timeout=30)
                 require(listed.returncode==0,'RELEASE_READ_UNCONFIRMED')
                 metadata=json.loads(listed.stdout)
                 if metadata.get('KeyCount')==0 and metadata.get('IsTruncated') is False:
@@ -124,12 +141,20 @@ class Store:
         return (json.loads(raw) if raw is not None else None),tag
 
     def put(self,key,raw,*,create=False,etag=None):
-        require(create != (etag is not None),'CONDITIONAL_WRITE_REQUIRED')
+        require(type(create) is bool and create != (etag is not None), 'CONDITIONAL_WRITE_REQUIRED')
+        require(self.asset_key(key) if create else key == 'frontend/pointer.json', 'RELEASE_KEY_INVALID')
+        if create:
+            condition='--if-none-match=*'
+        else:
+            require(isinstance(etag, str) and re.fullmatch(r'"[a-f0-9]{32}(?:-[1-9][0-9]*)?"', etag),
+                    'ETAG_INVALID')
+            condition='--if-match='+etag
         with tempfile.TemporaryDirectory() as name:
             path=Path(name)/'object';path.write_bytes(raw)
-            condition=['--if-none-match','*'] if create else ['--if-match',etag]
             try:
-                self.request('put-object','--key',PREFIX+key,'--body',str(path),*condition)
+                subprocess.run(['aws', 's3api', 'put-object', '--bucket='+self.bucket,
+                                '--region=us-east-1', '--key='+PREFIX+key, '--body='+str(path),
+                                condition, '--output=json', '--no-cli-pager'], capture_output=True, timeout=30)
             except (OSError,subprocess.TimeoutExpired):
                 pass
         observed,tag=self.get(key)
@@ -317,29 +342,48 @@ def trusted_main():
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['prepare','backend','sonar','context','deploy'])
-    parser.add_argument('--dist',type=Path);parser.add_argument('--output',type=Path)
-    parser.add_argument('--release',type=Path);parser.add_argument('--context',type=Path);parser.add_argument('--report',type=Path)
-    parser.add_argument('--restore-version')
+    actions=parser.add_subparsers(dest='action', required=True)
+    prepare_args=actions.add_parser('prepare')
+    prepare_args.add_argument('--dist', choices=('dist',), required=True)
+    prepare_args.add_argument('--output', choices=('.frontend-release',), required=True)
+    actions.add_parser('backend')
+    actions.add_parser('sonar')
+    context_args=actions.add_parser('context')
+    context_args.add_argument('--output', choices=('context.json',), required=True)
+    context_args.add_argument('--restore-version')
+    context_args.add_argument('--release', choices=('.frontend-release',))
+    deploy_args=actions.add_parser('deploy')
+    deploy_args.add_argument('--release', choices=('.frontend-release',), required=True)
+    deploy_args.add_argument('--context', choices=('context.json',), required=True)
+    deploy_args.add_argument('--report', choices=('compatibility.json',), required=True)
     args=parser.parse_args()
+    root=Path(__file__).resolve().parents[1]
+    require(Path.cwd().resolve() == root, 'WORKFLOW_PATH_INVALID')
     if args.action=='prepare':
-        prepare(args.dist,args.output,os.environ['GITHUB_SHA'])
+        prepare(confined_path(root, 'dist'), confined_path(root, '.frontend-release'), os.environ['GITHUB_SHA'])
     elif args.action=='backend':
         print(deployed_backend(os.environ.get('GH_TOKEN')))
     elif args.action=='sonar':
         sonar_green(os.environ['GITHUB_SHA'], os.environ.get('GH_TOKEN'))
     elif args.action=='context':
+        require((args.restore_version is None and args.release is None) or
+                (hex_id(args.restore_version) and args.release is not None), 'INVALID_RESTORE_ARGUMENTS')
         require(trusted_main(),'OBSOLETE_MAIN')
+        context_file=confined_path(root, 'context.json')
+        restore_directory = confined_path(root, '.frontend-release') if args.restore_version else None
         store = Store(os.environ['RELEASE_BUCKET'])
-        args.output.write_bytes(encoded(context(store)))
+        frozen = encoded(context(store))
+        with context_file.open('xb') as output:
+            output.write(frozen)
         if args.restore_version:
-            restore_candidate(store, args.restore_version, args.release)
+            restore_candidate(store, args.restore_version, restore_directory)
     else:
         if not trusted_main():
             print('Superseded main revision; publication skipped')
             return
-        value,assets=load_release(args.release,os.environ['GITHUB_SHA'])
-        frozen=json.loads(args.context.read_bytes()); report=json.loads(args.report.read_bytes())
+        value,assets=load_release(confined_path(root, '.frontend-release'),os.environ['GITHUB_SHA'])
+        frozen=json.loads(bounded(confined_path(root, 'context.json')))
+        report=json.loads(bounded(confined_path(root, 'compatibility.json')))
         publish(Store(os.environ['RELEASE_BUCKET']),value['pointer'],assets,frozen,report,
                 lambda target:public_smoke(os.environ['FRONTEND_SITE_ORIGIN'],target))
 

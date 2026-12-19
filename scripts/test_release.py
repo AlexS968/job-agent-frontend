@@ -215,16 +215,135 @@ class ReleaseTest(unittest.TestCase):
     def test_cli_conditional_write_and_exact_readback(self):
         from subprocess import CompletedProcess
         store=release.Store('private-bucket')
-        commands=[]
-        def cli(args,**kwargs):
-            commands.append(args)
-            if args[2]=='put-object':
-                self.assertEqual('"previous"',args[args.index('--if-match')+1]);self.assertNotIn('--if-none-match',args)
-                return CompletedProcess(args,1,b'',b'not printed')
-            if args[2]=='get-object':
-                destination=args[args.index('--key')+2];Path(destination).write_bytes(b'changed')
-                return CompletedProcess(args,0,b'{"ETag":"new"}',b'')
-            raise AssertionError(args[2])
-        with patch.object(release.subprocess,'run',side_effect=cli):
-            self.assertEqual('new',store.put('frontend/pointer.json',b'changed',etag='"previous"'))
-        self.assertEqual(['put-object','get-object'],[command[2] for command in commands])
+        previous='"'+'a'*32+'"'
+        new='"'+'b'*32+'"'
+        asset='frontend/versions/'+'a'*64+'/app.js'
+        for key, condition, options in (
+                ('frontend/pointer.json', '--if-match='+previous, {'etag': previous}),
+                (asset, '--if-none-match=*', {'create': True})):
+            with self.subTest(key=key):
+                commands=[]
+                def cli(args,**kwargs):
+                    commands.append(args)
+                    common=['--bucket=private-bucket', '--region=us-east-1', '--key=release/'+key]
+                    self.assertEqual({'capture_output': True, 'timeout': 30}, kwargs)
+                    if args[2]=='put-object':
+                        body=Path(args[6].removeprefix('--body='))
+                        self.assertEqual(b'changed', body.read_bytes())
+                        self.assertEqual(['aws', 's3api', 'put-object', *common, '--body='+str(body),
+                                          condition, '--output=json', '--no-cli-pager'], args)
+                        return CompletedProcess(args,1,b'',b'not printed')
+                    if args[2]=='get-object':
+                        self.assertEqual(['aws', 's3api', 'get-object', *common,
+                                          '--output=json', '--no-cli-pager', args[-1]], args)
+                        Path(args[-1]).write_bytes(b'changed')
+                        return CompletedProcess(args,0,json.dumps({'ETag':new}).encode(),b'')
+                    raise AssertionError(args[2])
+                with patch.object(release.subprocess,'run',side_effect=cli):
+                    self.assertEqual(new,store.put(key,b'changed',**options))
+                self.assertEqual(['put-object','get-object'],[command[2] for command in commands])
+
+    def test_cli_exact_key_listing_proves_absence(self):
+        from subprocess import CompletedProcess
+        store=release.Store('private-bucket')
+        missing=CompletedProcess([],1,b'',b'')
+        with patch.object(release.subprocess,'run',side_effect=[missing, CompletedProcess(
+                [],0,b'{"KeyCount":0,"IsTruncated":false}',b'')]) as run:
+            self.assertEqual((None,None),store.get('active.json'))
+            self.assertEqual(['aws','s3api','list-objects-v2','--bucket=private-bucket',
+                              '--region=us-east-1','--prefix=release/active.json','--max-keys=1',
+                              '--output=json','--no-cli-pager'],run.call_args.args[0])
+        with patch.object(release.subprocess,'run',side_effect=[missing, missing]):
+            with self.assertRaisesRegex(release.ReleaseError,'RELEASE_READ_UNCONFIRMED'):
+                store.get('active.json')
+
+    def test_cli_rejects_untrusted_arguments_before_process_execution(self):
+        store=release.Store('private-bucket')
+        tag='"'+'a'*32+'"'
+        asset='frontend/versions/'+'a'*64+'/app.js'
+        with patch.object(release.subprocess,'run') as run:
+            for bucket in ('--debug','bad bucket','bucket/path','bucket..name'):
+                with self.subTest(bucket=bucket), self.assertRaisesRegex(release.ReleaseError,'BUCKET_INVALID'):
+                    release.Store(bucket)
+            for key in ('--endpoint-url=evil','../active.json','frontend/versions/abc/app.js',
+                        'frontend/versions/'+'a'*64+'/../app.js','frontend/versions/'+'a'*64+'/private.json'):
+                with self.subTest(key=key), self.assertRaisesRegex(release.ReleaseError,'RELEASE_KEY_INVALID'):
+                    store.get(key)
+            for etag in ('--debug','*','"bad tag"',tag+' --endpoint-url=evil'):
+                with self.subTest(etag=etag), self.assertRaisesRegex(release.ReleaseError,'ETAG_INVALID'):
+                    store.put('frontend/pointer.json',b'x',etag=etag)
+            for key, opts in (('active.json',{'etag':tag}),('last.json',{'create':True}),
+                              ('frontend/pointer.json',{'create':True}),(asset,{'etag':tag})):
+                with self.subTest(key=key,opts=opts), self.assertRaisesRegex(release.ReleaseError,'RELEASE_KEY_INVALID'):
+                    store.put(key,b'x',**opts)
+            run.assert_not_called()
+
+    def test_workflow_arguments_accept_only_fixed_paths(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        import sys
+        invocations=(('prepare','--dist','dist','--output','.frontend-release'),
+                     ('context','--output','context.json'),
+                     ('context','--output','context.json','--restore-version','a'*64,'--release','.frontend-release'),
+                     ('deploy','--release','.frontend-release','--context','context.json','--report','compatibility.json'))
+        for invocation in invocations:
+            for flag in ('--dist','--output','--release','--context','--report'):
+                if flag not in invocation:
+                    continue
+                for invalid in ('../outside','/tmp/outside'):
+                    args=list(invocation)
+                    args[args.index(flag)+1]=invalid
+                    with self.subTest(args=args), patch.object(sys,'argv',['release.py',*args]), \
+                            redirect_stderr(StringIO()), patch.object(release,'Store') as store, \
+                            patch.object(release,'prepare') as prepare, self.assertRaises(SystemExit) as failure:
+                        release.main()
+                    self.assertEqual(2,failure.exception.code)
+                    store.assert_not_called()
+                    prepare.assert_not_called()
+
+    def test_workflow_fixed_paths_and_symlink_escape(self):
+        import sys
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name).resolve()
+            (root/'scripts').mkdir()
+            dist=root/'dist'
+            (dist/'assets').mkdir(parents=True)
+            (dist/'.vite').mkdir()
+            (dist/'.vite/manifest.json').write_text(json.dumps({'index.html': {'file':'assets/test.js','css':['assets/test.css']}}))
+            (dist/'index.html').write_text('<head></head><script src="./assets/test.js"></script><link href="./assets/test.css">')
+            (dist/'assets/test.js').write_bytes(b'js')
+            (dist/'assets/test.css').write_bytes(b'css')
+            env={'GITHUB_SHA':self.backend,'RELEASE_BUCKET':'private-bucket','FRONTEND_SITE_ORIGIN':'https://example.test'}
+            def invoke(*args):
+                with patch.object(sys,'argv',['release.py',*args]):
+                    release.main()
+            with patch.object(release,'__file__',str(root/'scripts/release.py')), \
+                    patch.object(Path,'cwd',return_value=root),patch.dict(os.environ,env), \
+                    patch.object(release,'trusted_main',return_value=True),patch.object(release,'Store',return_value=self.store), \
+                    patch.object(release,'public_smoke'):
+                outside=root/'outside';outside.write_bytes(b'outside')
+                (dist/'assets/test.js').unlink(); (dist/'assets/test.js').symlink_to(outside)
+                with self.assertRaisesRegex(release.ReleaseError,'WORKFLOW_PATH_INVALID'):
+                    invoke('prepare','--dist','dist','--output','.frontend-release')
+                (dist/'assets/test.js').unlink(); (dist/'assets/test.js').write_bytes(b'js')
+                invoke('prepare','--dist','dist','--output','.frontend-release')
+                target=release.load_release(root/'.frontend-release')[0]['pointer']
+                context_args=('context','--output','context.json')
+                (root/'context.json').symlink_to(outside)
+                with self.assertRaisesRegex(release.ReleaseError,'WORKFLOW_PATH_INVALID'):
+                    invoke(*context_args)
+                self.assertEqual(b'outside',outside.read_bytes())
+                (root/'context.json').unlink();invoke(*context_args)
+                deploy_args=('deploy','--release','.frontend-release','--context','context.json','--report','compatibility.json')
+                report=root/'compatibility.json';report.symlink_to(outside)
+                with self.assertRaisesRegex(release.ReleaseError,'WORKFLOW_PATH_INVALID'):
+                    invoke(*deploy_args)
+                self.assertEqual(self.old,self.store.json('frontend/pointer.json')[0])
+                report.unlink();report.write_bytes(release.encoded(evidence(target,self.backend)))
+                invoke(*deploy_args)
+                self.assertEqual(target,self.store.json('frontend/pointer.json')[0])
+                # The dispatch restoration uses the same fixed directory and fresh context.
+                import shutil
+                shutil.rmtree(root/'.frontend-release');(root/'context.json').unlink()
+                invoke(*context_args,'--restore-version',target['version'],'--release','.frontend-release')
+                self.assertEqual(target,release.load_release(root/'.frontend-release')[0]['pointer'])
