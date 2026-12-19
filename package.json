@@ -13,7 +13,6 @@
     "test:foundation": "node --test tests/*.test.mjs",
     "build": "vite build",
     "check:artifact": "node scripts/check-artifact.mjs",
-    "publish:candidate": "node scripts/publish-candidate.mjs",
     "test:released-adapters": "node --import ./tests/ui1/released-loader.mjs --test infra/page/tests/browser-session.test.js infra/page/tests/read-recovery.test.js",
     "test:shared": "node --test tests/ui1/*.test.mjs",
     "test:vacancies": "node --test tests/ui2a/*.test.mjs",

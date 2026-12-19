@@ -1,5 +1,42 @@
 # Verified frontend candidate publication
 
+## December 18, 2026 — direct publication
+
+F1 replaces cross-repository promotion with same-run publication after protected
+main CI and the exact Sonar check. The unprivileged build validates the Vite
+manifest and prepares three fixed-route assets with release version and SHA-256
+identity. The unprivileged connected probe checks actual backend production
+revision using the frontend-owned journey and a loopback-only browser sandbox.
+Before publication, the production environment job freezes the backend journal
+revision and pointer/ETag. A changed backend requires an additional unprivileged
+probe. The final job obtains the scoped OIDC role, verifies same-run assets and
+report, creates immutable objects and conditionally updates the pointer. No npm
+installation or build happens in either privileged job. Failed smoke/overlap
+restores only the previous verified immutable pointer using its exact ETag.
+
+Use the original run's **Re-run failed jobs** when a pointer write has an unknown
+outcome. The deploy job consumes the exact context, release and compatibility
+artifact names emitted by their producing jobs, retaining the original bindings.
+If the backend changed or a pointer conflict made the frozen context stale, first
+confirm readback has resolved any previous pointer mutation. Then use **Re-run all
+jobs** while that revision remains current main. The new attempt uses distinct
+artifact names and obtains fresh compatibility and context; it cannot overwrite
+prior attempt evidence. The freeze waits up to 30 minutes for the backend lock,
+within a 40-minute job and a 60-minute credential lifetime. A new main merge is a
+new release. A backend baseline marked `recovery_required` blocks publication
+until the verified forward fix completes. Manual emergency recovery dispatches the same workflow
+on `main` with `restore_version` equal to an existing immutable version and runs
+fresh connected compatibility before any conditional switch. This does not
+require legacy admission/signing APIs. The `FRONTEND_AUTOMATION_ENABLED` switch
+stays false until verified B1 and S0 clean-up. Production activation and live
+rollback verification remain pending. The archive publication contract below is
+historical.
+
+## Historical record
+
+The material below is retained as dated evidence of the preceding delivery system.
+Use the current operating contract above and the linked runbook for the replacement.
+
 Base: `80d6dbfc30c69a1d35a662abe1396e15a2fa3b37`.
 Branch: `codex/frontend-artifact-delivery`. No deployment is performed here.
 
