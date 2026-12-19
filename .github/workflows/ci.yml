@@ -4,35 +4,243 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      restore_version:
+        description: Previously published immutable frontend version (emergency recovery)
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: frontend-delivery-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  frontend:
-    name: Frontend CI
-    runs-on: ubuntu-latest
+  build:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      artifact: ${{ steps.release_artifact.outputs.artifact }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version-file: .node-version
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm test
+      - run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - run: node --test acceptance/probe_browser.test.cjs
       - run: npm run build
       - run: npm run check:artifact
-      - name: Prepare verified main candidate
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: npm run publish:candidate
-      - name: Publish verified main candidate
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@v4
+      - run: python3 scripts/release.py prepare --dist dist --output .frontend-release
+      - id: release_artifact
+        run: echo "artifact=release-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: frontend-candidate-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .frontend-candidate/
+          name: ${{ steps.release_artifact.outputs.artifact }}
+          path: .frontend-release/
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
+
+  compatibility:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      backend: ${{ steps.backend.outputs.revision }}
+      artifact: ${{ steps.report_artifact.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - id: backend
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          revision=$(python3 scripts/release.py backend)
+          test "${#revision}" = 40
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: AlexS968/job-agent
+          ref: ${{ steps.backend.outputs.revision }}
+          path: backend
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: .frontend-release
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: 'python3 -m pip install --only-binary=:all: --require-hashes -r backend/infra/page/session/test-requirements.lock'
+      - run: bash scripts/connected-check.sh
+      - id: report_artifact
+        run: echo "artifact=compatibility-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.report_artifact.outputs.artifact }}
+          path: ${{ runner.temp }}/compatibility.json
+          if-no-files-found: error
+          retention-days: 7
+
+  frontend-ci:
+    name: Frontend CI
+    if: always() && github.event_name != 'workflow_dispatch'
+    needs: [build, compatibility]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          BUILD: ${{ needs.build.result }}
+          COMPATIBILITY: ${{ needs.compatibility.result }}
+        run: test "$BUILD" = success && test "$COMPATIBILITY" = success
+
+  freeze:
+    needs: [frontend-ci, build]
+    if: >-
+      always() && !cancelled() && github.repository_id == '1496282955' && github.ref == 'refs/heads/main'
+      && vars.FRONTEND_AUTOMATION_ENABLED == 'true'
+      && ((github.event_name == 'push' && needs.frontend-ci.result == 'success') || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment: production
+    permissions:
+      contents: read
+      checks: read
+      id-token: write
+    outputs:
+      backend: ${{ steps.freeze.outputs.backend }}
+      context_artifact: ${{ steps.freeze.outputs.context_artifact }}
+      release_artifact: ${{ steps.freeze.outputs.release_artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py sonar
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
+        with:
+          role-to-assume: ${{ vars.FRONTEND_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+          allowed-account-ids: '212857059160'
+          role-duration-seconds: 3600
+      - id: freeze
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BUCKET: ${{ vars.RELEASE_BUCKET }}
+          RESTORE_VERSION: ${{ inputs.restore_version }}
+          BUILD_ARTIFACT: ${{ needs.build.outputs.artifact }}
+        run: |
+          set -euo pipefail
+          arguments=()
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            arguments=(--restore-version "$RESTORE_VERSION" --release .frontend-release)
+          fi
+          python3 scripts/release.py context --output context.json "${arguments[@]}"
+          revision=$(python3 -c 'import json; print(json.load(open("context.json"))["backend"])')
+          echo "backend=$revision" >> "$GITHUB_OUTPUT"
+          echo "context_artifact=context-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "release_artifact=restore-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          else
+            test -n "$BUILD_ARTIFACT"
+            echo "release_artifact=$BUILD_ARTIFACT" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.freeze.outputs.context_artifact }}
+          path: context.json
+          if-no-files-found: error
+      - if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.freeze.outputs.release_artifact }}
+          path: .frontend-release/
+          include-hidden-files: true
+          if-no-files-found: error
+
+  recheck:
+    needs: [freeze, compatibility]
+    if: >-
+      always() && !cancelled() && needs.freeze.result == 'success'
+      && (github.event_name == 'workflow_dispatch' || needs.compatibility.outputs.backend != needs.freeze.outputs.backend)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      artifact: ${{ steps.report_artifact.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: AlexS968/job-agent
+          ref: ${{ needs.freeze.outputs.backend }}
+          path: backend
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.freeze.outputs.release_artifact }}
+          path: .frontend-release
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: 'python3 -m pip install --only-binary=:all: --require-hashes -r backend/infra/page/session/test-requirements.lock'
+      - run: bash scripts/connected-check.sh
+      - id: report_artifact
+        run: echo "artifact=recheck-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.report_artifact.outputs.artifact }}
+          path: ${{ runner.temp }}/compatibility.json
+          if-no-files-found: error
+
+  deploy:
+    needs: [freeze, compatibility, recheck]
+    if: >-
+      always() && !cancelled() && needs.freeze.result == 'success'
+      && github.repository_id == '1496282955' && github.ref == 'refs/heads/main'
+      && vars.FRONTEND_AUTOMATION_ENABLED == 'true'
+      && (needs.recheck.result == 'success' || (needs.recheck.result == 'skipped'
+      && needs.compatibility.result == 'success' && needs.compatibility.outputs.backend == needs.freeze.outputs.backend))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.freeze.outputs.release_artifact }}
+          path: .frontend-release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.freeze.outputs.context_artifact }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.recheck.result == 'success' && needs.recheck.outputs.artifact || needs.compatibility.outputs.artifact }}
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
+        with:
+          role-to-assume: ${{ vars.FRONTEND_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+          allowed-account-ids: '212857059160'
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BUCKET: ${{ vars.RELEASE_BUCKET }}
+          FRONTEND_SITE_ORIGIN: ${{ vars.FRONTEND_SITE_ORIGIN }}
+        run: python3 scripts/release.py deploy --release .frontend-release --context context.json --report compatibility.json

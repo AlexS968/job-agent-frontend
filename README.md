@@ -1,5 +1,14 @@
 # Job Agent AI Frontend
 
+## Independent delivery (F1)
+
+Routine deployment is authorized by a green PR merge to protected main. The
+single CI/CD workflow builds and validates the artifact, checks compatibility
+with the deployed backend, then uses a main-only OIDC environment to publish
+immutable assets and a conditional pointer. See [direct delivery and recovery](docs/ARTIFACT_DELIVERY.md).
+The F1 implementation is pending review and the verified B1 transition.
+
+
 Vacancies, Skills, Source Report and Market Analysis use React and TypeScript
 with one cookie-session owner, protected transport and retained-write compatibility
 layer. Foundation remains ineligible for production promotion.

@@ -1,0 +1,230 @@
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import release
+
+
+class MemoryStore:
+    def __init__(self):
+        self.objects = {}
+        self.serial = 0
+        self.on_pointer = None
+
+    def get(self, key):
+        return self.objects.get(key, (None, None))
+
+    def json(self, key):
+        raw, etag = self.get(key)
+        return (json.loads(raw) if raw is not None else None), etag
+
+    def put(self, key, raw, *, create=False, etag=None):
+        old, old_tag = self.get(key)
+        release.require((create and old is None) or (not create and etag == old_tag), 'CAS_CONFLICT')
+        self.serial += 1
+        tag = str(self.serial)
+        self.objects[key] = (raw, tag)
+        if key == 'frontend/pointer.json' and self.on_pointer:
+            callback, self.on_pointer = self.on_pointer, None
+            callback()
+        return tag
+
+
+def candidate(character):
+    assets = {name: (name + character).encode() for name in release.NAMES}
+    target = {'version': character * 64, 'hashes': {name: release.digest(raw) for name, raw in assets.items()}}
+    return target, assets
+
+
+def evidence(target, backend):
+    checks = ('owner-read-boundary', 'vacancies-normal-excluded', 'skills-inventory',
+              'protected-write-idempotent-retry', 'vacancy-decision-replay', 'skills-override-replay',
+              'source-report', 'market-analysis', 'session-lifecycle')
+    return dict(target, revision=backend, checks=dict.fromkeys(checks, 'pass'), passed=True)
+
+
+class ReleaseTest(unittest.TestCase):
+    def setUp(self):
+        self.store = MemoryStore()
+        self.old, previous = candidate('a')
+        self.new, self.assets = candidate('b')
+        self.backend = 'c' * 40
+        self.store.put('last.json', release.encoded({'revision': self.backend}), create=True)
+        for name, raw in previous.items():
+            self.store.put('frontend/versions/' + self.old['version'] + '/' + name, raw, create=True)
+        self.store.put('frontend/pointer.json', release.encoded(self.old), create=True)
+        self.context = release.context(self.store)
+        self.report = evidence(self.new, self.backend)
+        self.smoked = []
+
+    def publish(self, smoke=None):
+        return release.publish(self.store, self.new, self.assets, self.context, self.report,
+                               smoke or self.smoked.append)
+
+    def test_release_and_retry_keep_immutable_bytes(self):
+        tag = self.publish()
+        self.assertEqual(self.store.json('frontend/pointer.json'), (self.new, tag))
+        self.assertEqual(tag, self.publish())
+        self.assertEqual(self.smoked, [self.new, self.new])
+
+    def test_smoke_failure_restores_only_previous_pointer(self):
+        def smoke(target):
+            self.smoked.append(target)
+            if target == self.new:
+                raise release.ReleaseError('SMOKE_FAILED')
+        with self.assertRaisesRegex(release.ReleaseError, 'SMOKE_FAILED'):
+            self.publish(smoke)
+        self.assertEqual(self.store.json('frontend/pointer.json')[0], self.old)
+        self.assertEqual(self.smoked, [self.new, self.old])
+
+    def test_backend_lock_before_switch_rejects_without_write(self):
+        self.store.put('active.json', release.encoded({'release': 'd' * 40}), create=True)
+        with self.assertRaisesRegex(release.ReleaseError, 'BACKEND_CHANGED'):
+            self.publish()
+        self.assertEqual(self.store.json('frontend/pointer.json'), (self.old, self.context['etag']))
+        self.assertEqual(self.store.json('active.json')[0], {'release': 'd' * 40})
+
+    def test_backend_lock_after_switch_restores_pointer_keeps_lock(self):
+        self.store.on_pointer = lambda: self.store.put('active.json', release.encoded({'release': 'd' * 40}), create=True)
+        with self.assertRaisesRegex(release.ReleaseError, 'BACKEND_CHANGED'):
+            self.publish()
+        self.assertEqual(self.store.json('frontend/pointer.json')[0], self.old)
+        self.assertEqual(self.store.json('active.json')[0], {'release': 'd' * 40})
+
+    def test_changed_backend_and_report_rejected(self):
+        self.report['checks']['skills-inventory'] = 'fail'
+        with self.assertRaisesRegex(release.ReleaseError, 'COMPATIBILITY_REPORT_INVALID'):
+            self.publish()
+        self.report = evidence(self.new, self.backend)
+        _, tag = self.store.get('last.json')
+        self.store.put('last.json', release.encoded({'revision': 'd' * 40}), etag=tag)
+        with self.assertRaisesRegex(release.ReleaseError, 'BACKEND_CHANGED'):
+            self.publish()
+        self.assertEqual(self.store.json('frontend/pointer.json')[0], self.old)
+
+    def test_newer_pointer_never_overwritten_during_recovery(self):
+        newer, _ = candidate('e')
+        def smoke(_):
+            _, tag = self.store.json('frontend/pointer.json')
+            self.store.put('frontend/pointer.json', release.encoded(newer), etag=tag)
+            raise release.ReleaseError('SMOKE_FAILED')
+        with self.assertRaisesRegex(release.ReleaseError, 'SMOKE_FAILED'):
+            self.publish(smoke)
+        self.assertEqual(self.store.json('frontend/pointer.json')[0], newer)
+
+    def test_restore_and_return_from_existing_immutable_assets(self):
+        self.publish()
+        frozen = release.context(self.store)
+        old_assets = {name: self.store.get('frontend/versions/' + self.old['version'] + '/' + name)[0]
+                      for name in release.NAMES}
+        release.publish(self.store, self.old, old_assets, frozen, evidence(self.old, self.backend), self.smoked.append)
+        self.assertEqual(self.store.json('frontend/pointer.json')[0], self.old)
+        release.publish(self.store, self.new, self.assets, release.context(self.store), self.report, self.smoked.append)
+        self.assertEqual(self.store.json('frontend/pointer.json')[0], self.new)
+
+    def test_artifact_exact_hash_and_revision_marker(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            dist = root / 'dist'
+            (dist / 'assets').mkdir(parents=True)
+            (dist / '.vite').mkdir()
+            (dist / '.vite/manifest.json').write_text(json.dumps({'index.html': {'file': 'assets/test.js', 'css': ['assets/test.css']}}))
+            (dist / 'index.html').write_text('<head></head><script src="./assets/test.js"></script><link href="./assets/test.css">')
+            (dist / 'assets/test.js').write_bytes(b'js')
+            (dist / 'assets/test.css').write_bytes(b'css')
+            prepared = release.prepare(dist, root / 'release', self.backend)
+            value, assets = release.load_release(root / 'release', self.backend)
+            self.assertEqual(value, prepared)
+            self.assertIn(self.backend.encode(), assets['index.html'])
+            self.assertIn(('/app.js?v=' + value['pointer']['version']).encode(), assets['index.html'])
+            (root / 'release/app.js').write_bytes(b'changed')
+            with self.assertRaisesRegex(release.ReleaseError, 'ASSET_HASH_CHANGED'):
+                release.load_release(root / 'release', self.backend)
+
+    def test_sonar_only_trusted_success(self):
+        result = {'total_count': 1, 'check_runs': [{'name': 'SonarCloud Code Analysis', 'app': {'id': 12526},
+                  'head_sha': self.backend, 'status': 'completed', 'conclusion': 'success'}]}
+        with patch.object(release, 'github', return_value=result):
+            release.sonar_green(self.backend, 'synthetic')
+            result['check_runs'][0]['conclusion'] = 'failure'
+            with self.assertRaisesRegex(release.ReleaseError, 'SONAR_CHECK_FAILED'):
+                release.sonar_green(self.backend, 'synthetic')
+            result['check_runs'][0]['app']['id'] = 1
+            with self.assertRaisesRegex(release.ReleaseError, 'SONAR_CHECK_UNTRUSTED'):
+                release.sonar_green(self.backend, 'synthetic')
+
+    def test_production_identity_rejects_pull_request_and_wrong_ref(self):
+        env = {'GITHUB_REPOSITORY': release.REPOSITORY, 'GITHUB_REPOSITORY_ID': '1496282955',
+               'GITHUB_REF': 'refs/heads/main', 'GITHUB_WORKFLOW_REF': release.REPOSITORY + '/.github/workflows/ci.yml@refs/heads/main',
+               'GITHUB_SHA': self.backend, 'GITHUB_EVENT_NAME': 'push'}
+        with patch.dict(os.environ, env, clear=True), patch.object(release, 'github', return_value={'commit': {'sha': self.backend}}):
+            self.assertTrue(release.trusted_main())
+            for change in ({'GITHUB_EVENT_NAME': 'pull_request'}, {'GITHUB_REF': 'refs/pull/1/merge'},
+                           {'GITHUB_REPOSITORY_ID': '1'}, {'GITHUB_WORKFLOW_REF': 'other'}):
+                with patch.dict(os.environ, change), self.assertRaisesRegex(release.ReleaseError, 'UNTRUSTED_FRONTEND_WORKFLOW'):
+                    release.trusted_main()
+
+    def test_sonar_missing_ambiguous_and_incomplete_fail_closed(self):
+        check = {'name': 'SonarCloud Code Analysis', 'app': {'id': 12526}, 'head_sha': self.backend,
+                 'status': 'completed', 'conclusion': 'success'}
+        for runs, count, reason in (([], 0, 'SONAR_CHECK_TIMEOUT'), ([check, check], 2, 'SONAR_CHECK_AMBIGUOUS'),
+                                    ([check], 2, 'CHECKS_INCOMPLETE')):
+            with self.subTest(reason=reason), patch.object(release, 'github', return_value={'total_count': count, 'check_runs': runs}):
+                with self.assertRaisesRegex(release.ReleaseError, reason):
+                    release.sonar_green(self.backend, 'synthetic', timeout=0)
+
+    def test_wait_allows_backend_release_over_two_minutes_and_has_bound(self):
+        baseline=self.store.json('last.json')[0]
+        with patch.object(release.time,'monotonic',side_effect=[0,125,1799]),patch.object(release.time,'sleep') as sleep:
+            original=self.store.json
+            lock_reads=iter([({'release':'x'},'tag'),({'release':'x'},'tag'),(None,None)])
+            with patch.object(self.store,'json',side_effect=lambda key:next(lock_reads) if key=='active.json' else original(key)):
+                self.assertEqual(baseline['revision'],release.context(self.store)['backend'])
+            self.assertEqual(2,sleep.call_count)
+        with patch.object(release.time,'monotonic',side_effect=[0,1800]),patch.object(self.store,'json',return_value=({'release':'x'},'tag')):
+            with self.assertRaisesRegex(release.ReleaseError,'BACKEND_RELEASE_BUSY'):release.context(self.store)
+
+    def test_failed_backend_baseline_blocks_frontend_publication(self):
+        _,tag=self.store.get('last.json')
+        self.store.put('last.json',release.encoded({'revision':self.backend,'recovery_required':True}),etag=tag)
+        with self.assertRaisesRegex(release.ReleaseError,'BACKEND_RECOVERY_REQUIRED'):release.context(self.store)
+
+    def test_backend_marker_reads_receive_existing_token(self):
+        with patch.object(release,'github',side_effect=[[{'id':1,'sha':self.backend}],[{'state':'success'}]]) as github:
+            self.assertEqual(self.backend,release.deployed_backend('synthetic'))
+        self.assertTrue(all(call.args[-1]=='synthetic' for call in github.call_args_list))
+
+    def test_rate_limit_403_is_bounded_and_token_never_forwarded(self):
+        from io import BytesIO
+        from urllib.error import HTTPError
+        from unittest.mock import Mock
+        result=BytesIO(b'[]')
+        error=HTTPError('https://api.github.com/repos/example',403,'limited',{'X-RateLimit-Remaining':'0'},None)
+        opener=Mock();opener.open.side_effect=[error,result]
+        with patch.object(release,'build_opener',return_value=opener),patch.object(release.time,'sleep'):
+            self.assertEqual([],release.github('/repos/'+release.BACKEND+'/deployments','synthetic'))
+        self.assertEqual(2,opener.open.call_count)
+        for call in opener.open.call_args_list:
+            request=call.args[0];self.assertTrue(request.full_url.startswith('https://api.github.com/repos/'))
+            self.assertEqual('Bearer synthetic',request.get_header('Authorization'))
+        self.assertIsNone(release.NoRedirect().redirect_request(None,None,None,None,None,'https://external.test'))
+
+    def test_cli_conditional_write_and_exact_readback(self):
+        from subprocess import CompletedProcess
+        store=release.Store('private-bucket')
+        commands=[]
+        def cli(args,**kwargs):
+            commands.append(args)
+            if args[2]=='put-object':
+                self.assertEqual('"previous"',args[args.index('--if-match')+1]);self.assertNotIn('--if-none-match',args)
+                return CompletedProcess(args,1,b'',b'not printed')
+            if args[2]=='get-object':
+                destination=args[args.index('--key')+2];Path(destination).write_bytes(b'changed')
+                return CompletedProcess(args,0,b'{"ETag":"new"}',b'')
+            raise AssertionError(args[2])
+        with patch.object(release.subprocess,'run',side_effect=cli):
+            self.assertEqual('new',store.put('frontend/pointer.json',b'changed',etag='"previous"'))
+        self.assertEqual(['put-object','get-object'],[command[2] for command in commands])
