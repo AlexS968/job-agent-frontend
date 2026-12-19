@@ -119,14 +119,20 @@ class Store:
         full=PREFIX+key
         with tempfile.TemporaryDirectory() as name:
             path=Path(name)/'object'
-            result=subprocess.run(['aws', 's3api', 'get-object', '--bucket='+self.bucket,
-                                   '--region=us-east-1', '--key='+full, '--output=json',
-                                   '--no-cli-pager', str(path)], capture_output=True, timeout=30)
+            # Keep request data out of argv, including keys derived from restore input.
+            (Path(name) / 'bucket.txt').write_text(self.bucket, encoding='ascii')
+            (Path(name) / 'key.txt').write_text(full, encoding='ascii')
+            result = subprocess.run(
+                ['aws', 's3api', 'get-object', '--bucket', 'file://bucket.txt', '--key', 'file://key.txt',
+                 '--region=us-east-1', '--output=json', '--no-cli-pager', 'object'],
+                cwd=name, capture_output=True, timeout=30)
             if result.returncode:
                 # A scoped exact-key listing proves absence, never an arbitrary 403.
-                listed=subprocess.run(['aws', 's3api', 'list-objects-v2', '--bucket='+self.bucket,
-                                       '--region=us-east-1', '--prefix='+full, '--max-keys=1',
-                                       '--output=json', '--no-cli-pager'], capture_output=True, timeout=30)
+                listed = subprocess.run(
+                    ['aws', 's3api', 'list-objects-v2', '--bucket', 'file://bucket.txt',
+                     '--prefix', 'file://key.txt', '--max-keys=1', '--no-paginate',
+                     '--region=us-east-1', '--output=json', '--no-cli-pager'],
+                    cwd=name, capture_output=True, timeout=30)
                 require(listed.returncode==0,'RELEASE_READ_UNCONFIRMED')
                 metadata=json.loads(listed.stdout)
                 if metadata.get('KeyCount')==0 and metadata.get('IsTruncated') is False:

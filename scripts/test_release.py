@@ -226,17 +226,21 @@ class ReleaseTest(unittest.TestCase):
                 def cli(args,**kwargs):
                     commands.append(args)
                     common=['--bucket=private-bucket', '--region=us-east-1', '--key=release/'+key]
-                    self.assertEqual({'capture_output': True, 'timeout': 30}, kwargs)
                     if args[2]=='put-object':
+                        self.assertEqual({'capture_output': True, 'timeout': 30}, kwargs)
                         body=Path(args[6].removeprefix('--body='))
                         self.assertEqual(b'changed', body.read_bytes())
                         self.assertEqual(['aws', 's3api', 'put-object', *common, '--body='+str(body),
                                           condition, '--output=json', '--no-cli-pager'], args)
                         return CompletedProcess(args,1,b'',b'not printed')
                     if args[2]=='get-object':
-                        self.assertEqual(['aws', 's3api', 'get-object', *common,
-                                          '--output=json', '--no-cli-pager', args[-1]], args)
-                        Path(args[-1]).write_bytes(b'changed')
+                        directory = Path(kwargs['cwd'])
+                        self.assertEqual(['aws', 's3api', 'get-object', '--bucket', 'file://bucket.txt',
+                                          '--key', 'file://key.txt', '--region=us-east-1',
+                                          '--output=json', '--no-cli-pager', 'object'], args)
+                        self.assertEqual('private-bucket', (directory / 'bucket.txt').read_text())
+                        self.assertEqual('release/'+key, (directory / 'key.txt').read_text())
+                        (directory / 'object').write_bytes(b'changed')
                         return CompletedProcess(args,0,json.dumps({'ETag':new}).encode(),b'')
                     raise AssertionError(args[2])
                 with patch.object(release.subprocess,'run',side_effect=cli):
@@ -247,12 +251,22 @@ class ReleaseTest(unittest.TestCase):
         from subprocess import CompletedProcess
         store=release.Store('private-bucket')
         missing=CompletedProcess([],1,b'',b'')
-        with patch.object(release.subprocess,'run',side_effect=[missing, CompletedProcess(
-                [],0,b'{"KeyCount":0,"IsTruncated":false}',b'')]) as run:
-            self.assertEqual((None,None),store.get('active.json'))
-            self.assertEqual(['aws','s3api','list-objects-v2','--bucket=private-bucket',
-                              '--region=us-east-1','--prefix=release/active.json','--max-keys=1',
-                              '--output=json','--no-cli-pager'],run.call_args.args[0])
+        def cli(args, *, cwd, capture_output, timeout):
+            self.assertEqual('private-bucket', (Path(cwd) / 'bucket.txt').read_text())
+            self.assertEqual('release/active.json', (Path(cwd) / 'key.txt').read_text())
+            self.assertTrue(capture_output)
+            self.assertEqual(30, timeout)
+            if args[2] == 'get-object':
+                return missing
+            self.assertEqual(['aws', 's3api', 'list-objects-v2', '--bucket', 'file://bucket.txt',
+                              '--prefix', 'file://key.txt', '--max-keys=1', '--no-paginate',
+                              '--region=us-east-1', '--output=json', '--no-cli-pager'], args)
+            return CompletedProcess(args, 0, b'{"KeyCount":0,"IsTruncated":false}', b'')
+
+        with patch.object(release.subprocess, 'run', side_effect=cli) as run:
+            self.assertEqual((None, None), store.get('active.json'))
+            self.assertEqual(2, run.call_count)
+            self.assertFalse(Path(run.call_args.kwargs['cwd']).exists())
         with patch.object(release.subprocess,'run',side_effect=[missing, missing]):
             with self.assertRaisesRegex(release.ReleaseError,'RELEASE_READ_UNCONFIRMED'):
                 store.get('active.json')
