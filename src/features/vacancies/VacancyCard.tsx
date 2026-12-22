@@ -1,6 +1,7 @@
 import {useLayoutEffect, useState, useSyncExternalStore} from 'react';
 import type {ReactNode} from 'react';
 import {ComparisonEvidence} from './comparison/Comparison.tsx';
+import {AdvisoryDetails} from './comparison/Advisory.tsx';
 import {comparisonContext} from './comparison/evidence.ts';
 import type {Evidence} from './comparison/evidence.ts';
 import {detailsFailure,staleCard,transitionDetails} from './comparison/details.ts';
@@ -136,18 +137,19 @@ function DetailsRead({item, profile, api, onCurrent, service, mark}: {
   const visible = result && result.stamp === mark?.stamp && !invalid ? result : undefined;
   return <DetailsView visible={visible} loading={!state.error && !state.data}
     conflict={invalid || Boolean(mark && result?.stamp !== mark.stamp && !state.error)} error={state.error}
-    locked={mark?.status === 'submitting'} service={service}
+    locked={mark?.status === 'submitting'} service={service} profile={profile}
     refresh={() => read(0)} retry={() => visible ? read(offset,base) : read(0)} more={offset => read(offset,visible?.evidence)}/>;
 }
 
-export function DetailsView({visible,loading,conflict,error,locked,service,refresh,retry,more}: {
-  visible?:DetailsState;loading:boolean;conflict:boolean;error?:string;locked?:boolean;service?:Overrides;
+export function DetailsView({visible,loading,conflict,error,locked,service,profile,refresh,retry,more}: {
+  visible?:DetailsState;loading:boolean;conflict:boolean;error?:string;locked?:boolean;service?:Overrides;profile?:Profile;
   refresh:()=>void;retry:()=>void;more:(offset:number)=>void;
 }) {
   const valid = conflict ? undefined : visible;
   const next = valid?.evidence?.next;
   return <>
     {valid && <DetailContent result={valid.result} evidence={valid.evidence} service={service}/>}
+    {valid && service && profile && <AdvisoryDetails key={`${valid.result.item.vacancyId}:${comparisonContext(valid.result.item).sourceId}`} item={valid.result.item} profile={profile} service={service}/>}
     {conflict && <p role="status">Comparison context changed or is pending. Refresh comparison before using evidence.</p>}
     {error && <p role="status">{error}</p>}
     {loading && !conflict && <p role="status">{valid ? 'Loading more Skills evidence…' : 'Loading stored details…'}</p>}

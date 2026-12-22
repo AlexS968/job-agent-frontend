@@ -256,7 +256,7 @@ test('obsolete evidence cannot publish after Details disposal',async () => {
 });
 
 test('React shows compatible evidence during a continuation and retry, and hides it on invalidation',async t => {
-  const paths = ['VacancyCard.tsx','comparison/Comparison.tsx'];
+  const paths = ['VacancyCard.tsx','comparison/Comparison.tsx','comparison/Advisory.tsx'];
   const urls = paths.map(p=>new URL('../../src/features/vacancies/' + p,import.meta.url));
   const sources = new Map(await Promise.all(urls.map(async url=>{
     const filename=fileURLToPath(url);
@@ -615,4 +615,30 @@ test('65 corrections remain available and the first source still fences its obso
   assert.equal(env.service.covers(updated,profile),false);
   assert.equal(env.service.observe(updated,profile,env.service.beginRead()),true);
   assert.equal(env.service.covers(updated,profile),true);
+});
+
+
+test('advisory dictionary decisions progress with fresh revisions and resolve only definitive conflicts',async t=>{
+  const revisions=['11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','33333333-3333-4333-8333-333333333333'];
+  let current=0,mode='saved';
+  const env=await setup(t,(url,options)=>{
+    if(url.pathname==='/vacancies')return reply({state:'CURRENT',scope:profile,action:'llm_card',offset:0,sourceId:Number(url.searchParams.get('sourceId')),extractionId:'123',dictionaryRevision:revisions[current],comparisonStale:current>0,items:[],nextOffset:null});
+    if(mode==='conflict')return reply({code:'SKILLS_CONFLICT'},409);
+    if(mode==='lost')return reply({},503);
+    const request=JSON.parse(options.body);assert.equal(request.expectedRevision,revisions[current]);current++;
+    return reply({saved:true,revision:revisions[current],request});
+  });
+  const build=(page,vacancyId,nameKey,decision='ACCEPT')=>({action:'skills_llm_dictionary',profile,requestId:crypto.randomUUID(),expectedRevision:page.dictionaryRevision,
+    payload:{vacancyId,sourceId,extractionId:page.extractionId,nameKey,decision,targetSkillId:null}});
+  let page=await env.service.readAdvisory(profile,7,sourceId,0,signal());
+  await env.service.saveAdvisory(build(page,7,'synthetic one'));
+  page=await env.service.readAdvisory(profile,8,sourceId,0,signal());assert.equal(page.comparisonStale,true);
+  await env.service.saveAdvisory(build(page,8,'synthetic two','REJECT'));
+  mode='conflict';await assert.rejects(env.service.saveAdvisory(build(page,8,'synthetic three')),e=>e.dictionaryConflict===true);
+  assert.equal(env.runtime.pending.skills(),null);
+  page=await env.service.readAdvisory(profile,8,sourceId,0,signal());
+  mode='lost';const lost=build(page,8,'synthetic three');await assert.rejects(env.service.saveAdvisory(lost));
+  const lease=env.runtime.pending.skills();assert.equal(lease.request.requestId,lost.requestId);
+  assert.equal(env.writes().at(-1).options.body,lease.serialized);
+  assert.equal(JSON.parse(lease.serialized).expectedRevision,revisions[2]);
 });

@@ -1,3 +1,4 @@
+import {readSkillsPage} from '../../skills/api.ts';
 import type {PendingLease} from '../../../api/pending.ts';
 import {skillUuid, validSkillRequest} from '../../../api/released-write-validation.mjs';
 import type {SkillRequest} from '../../../api/released-write-validation.mjs';
@@ -202,6 +203,52 @@ export function createOverrides(runtime:ApplicationRuntime, uuid = () => crypto.
     beginRead() {reconcilePending();return version;},
     openAssessment(target:Omit<AssessmentTarget,'returnTo'>) {
       if (authority(target.profile)) runtime.assessment.open(target);
+    },
+    async readAdvisory(profile:Snapshot['profile'],vacancyId:number,sourceId:number,offset:number,signal:AbortSignal) {
+      if(!authority(profile))throw Error('Advisory context unavailable.');
+      const query=new URLSearchParams({view:'skills',action:'llm_card',profile,vacancyId:String(vacancyId),sourceId:String(sourceId),offset:String(offset),limit:'20'});
+      return runtime.api.read('/vacancies?'+query,value=>{
+        const page=record(value);
+        if(page.action!=='llm_card'||page.scope!==profile||page.offset!==offset||!Array.isArray(page.items)||
+            (page.sourceId!=null&&page.sourceId!==sourceId)||
+            (page.nextOffset!=null&&(typeof page.nextOffset!=='number'||page.nextOffset<=offset||page.nextOffset!==offset+page.items.length)))throw Error('Advisory response invalid.');
+        if(page.state==='CURRENT'&&(!skillUuid(page.dictionaryRevision)||!calculationId(page.extractionId)))throw Error('Advisory evidence identity unavailable.');
+        return page;
+      },signal);
+    },
+    async advisoryChoices(profile:Snapshot['profile'],kind:string,signal:AbortSignal) {
+      if(!authority(profile))throw Error('Skills inventory unavailable.');
+      const result:{id:string;name:string}[]=[];
+      let offset:number|null=0;
+      while(offset!==null) {
+        const page=await readSkillsPage(runtime.api,{scope:profile,mode:'inventory'},offset,signal);
+        result.push(...page.rows.filter(row=>row.active!==false&&row.kind===kind).map(row=>({id:row.id,name:row.name})));
+        offset=page.nextOffset;
+      }
+      return result;
+    },
+    async saveAdvisory(request:SkillRequest) {
+      if(request.action!=='skills_llm_dictionary'||request.profile==='ALL'||!enabled(request.profile)||!validSkillRequest(request))throw Error('Dictionary decision unavailable.');
+      const lease=runtime.pending.reserveSkills(request);
+      try {
+        const receipt=await runtime.api.submit(lease);
+        reconcilePending();return record(receipt);
+      } catch(error) {
+        const detail=record(error);
+        // Only a definitive server conflict resolves this exact retained request. Lost or malformed receipts stay replayable.
+        if(detail.status===409&&record(detail.body).code==='SKILLS_CONFLICT') {
+          runtime.pending.assertCurrent(lease);
+          runtime.pending.discardLocal(lease);
+          reconcilePending();
+          throw Object.assign(Error('Dictionary changed. Reloaded current suggestions.'),{dictionaryConflict:true});
+        }
+        throw error;
+      }
+    },
+    openAdvisorySkills(profile:Snapshot['profile'],skillId?:string) {
+      if(!authority(profile))return;
+      if(skillUuid(skillId))runtime.navigation.openSkill(profile,skillId);
+      else runtime.navigation.navigate('skills');
     },
     getSnapshot:() => version,
     subscribe(fn:() => void) {listeners.add(fn);return () => {listeners.delete(fn);};},

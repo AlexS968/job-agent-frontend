@@ -496,3 +496,20 @@ test('list reload and sample changes cancel activation inspection and allow anot
     assert.equal(env.writes().length,0);
   }
 });
+
+
+test('advisory dictionary decisions use the same exact retained request and receipt',async t=>{
+  const request={action:'skills_llm_dictionary',profile:'alex-de',requestId,expectedRevision:revision,
+    payload:{vacancyId:8,sourceId:99,extractionId:'123',nameKey:'synthetic skill',decision:'LINK',targetSkillId:skillId}};
+  const env=await setup(t,(_url,options)=>{
+    assert.equal(options.body,raw(request));return reply(receipt(request,true));
+  });
+  const lease=seed(env,request);
+  assert.equal(permitsRetry(lease),true);
+  assert.match(pendingNotice(env.runtime.pending).label,/Discovered skill/);
+  assert.ok(retainedDetails(lease).some(item=>item.includes('synthetic skill')));
+  assert.equal((await env.recovery.retry(lease)).kind,'confirmed');
+  assert.equal(env.runtime.pending.skills(),null);
+  assert.throws(()=>env.runtime.pending.reserveSkills({...request,payload:{...request.payload,targetSkillId:null}}));
+  assert.throws(()=>env.runtime.pending.reserveSkills({...request,payload:{...request.payload,decision:'REJECT'}}));
+});

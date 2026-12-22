@@ -84,6 +84,7 @@ export function retainedDetails(lease:SkillsLease):string[] {
 function operationSummary(lease:SkillsLease):string[] {
   const {action,skillId,payload} = lease.request;
   if (action === 'skills_v2_activate') return ['Intent: enable Skills matching.'];
+  if (action === 'skills_llm_dictionary') return ['Discovered skill: '+String(payload.nameKey),'Decision: '+String(payload.decision),'Vacancy '+String(payload.vacancyId)+' · Source '+String(payload.sourceId)];
   if (action === 'skills_v2_override') {
     const context = overrideContext(lease);
     if (!context) return ['Original vacancy context is unavailable.'];
@@ -122,6 +123,15 @@ export async function inspectCurrent(api:Pick<ProtectedTransport,'read'>,lease:S
     }
     const updated = current.reasonContext === 'UPDATED' ? ['Comparison context changed since the saved request.'] : [];
     return [...updated,...comparisonLines(current)];
+  }
+  if (action === 'skills_llm_dictionary') {
+    if(profile==='ALL')throw Error('The saved profile is unavailable.');
+    const p=lease.request.payload;
+    const query=new URLSearchParams({view:'skills',action:'llm_card',profile,vacancyId:String(p.vacancyId),sourceId:String(p.sourceId),offset:'0',limit:'1'});
+    const state=await api.read('/vacancies?'+query,value=>{
+      const page=object(value);if(!page||page.action!=='llm_card'||page.scope!==profile)throw Error('Current advisory status unavailable.');return page;
+    },signal);
+    return ['Advisory state: '+String(state.state),'Current dictionary revision: '+String(state.dictionaryRevision??'unavailable')];
   }
   if (action === 'skills_v2_activate') {
     const state = await readBack(api,profile,'inventory',{},signal);
