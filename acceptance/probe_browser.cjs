@@ -229,6 +229,15 @@ async function browserChecks() {
     pass();
     begin('skills-override-replay');
     await click('Details');
+    await waitFor(visible('Synthetic advisory skill') + ' && ' + visible('New skill discovery candidate.'), 'PROBE_ADVISORY_EVIDENCE');
+    await click('Reject suggestion');
+    await waitFor(visible('Decision not confirmed'), 'PROBE_ADVISORY_NOT_RETAINED');
+    await click('Skills');
+    await click('Retry saved request');
+    await waitFor(visible('confirmed the earlier save'), 'PROBE_ADVISORY_RECEIPT');
+    await click('Vacancies');
+    await waitFor(visible(normal), 'PROBE_DECISION_CARD');
+    await click('Details');
     await click('Correct this requirement');
     await select('details[open] select', '4');
     await click('Save correction');

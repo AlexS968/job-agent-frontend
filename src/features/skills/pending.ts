@@ -8,6 +8,7 @@ const labels = {
   skills_v2_classify:'Classification change',
   skills_v2_activate:'Activation',
   skills_v2_override:'Vacancy requirement correction',
+  skills_llm_dictionary:'Discovered skill decision',
 };
 export type PendingNotice = {kind:'saved'; label:string; profile:Scope; skillId?:string; vacancyId?:number} |
   {kind:'unavailable'} | null;

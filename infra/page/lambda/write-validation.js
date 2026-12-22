@@ -53,6 +53,14 @@ function validSkillRequest(data) {
   if(data.action==="skills_v2_classify")return exactKeys(data, assessmentKeys) &&
     skillUuid(data.skillId) && exactKeys(data.payload||{}, ["classification", "dictionaryVersion"]) &&
     [null,"HARD","SOFT","UNCLASSIFIED"].includes(data.payload.classification);
+  if(data.action==="skills_llm_dictionary") {
+    const p=data.payload;
+    return exactKeys(data, actionKeys) && data.profile!=="ALL" && p &&
+      exactKeys(p,["vacancyId","sourceId","extractionId","nameKey","decision","targetSkillId"]) &&
+      [p.vacancyId,p.sourceId].every(v=>Number.isSafeInteger(v)&&v>0) && typeof p.extractionId==="string" && /^[1-9][0-9]{0,15}$/.test(p.extractionId) &&
+      typeof p.nameKey==="string" && p.nameKey.length>0 && p.nameKey.length<=80 && p.nameKey===p.nameKey.trim().normalize("NFC").toLowerCase().normalize("NFC") &&
+      ["ACCEPT","REJECT","LINK"].includes(p.decision) && (p.decision==="LINK"?skillUuid(p.targetSkillId):p.targetSkillId===null);
+  }
   if(data.action==="skills_v2_override")return exactKeys(data, actionKeys) &&
     data.profile!=="ALL"&&typeof data.payload?.identity==="string"&&skillUuid(data.payload.alternative);
   if(data.action==="skills_v2_activate")return exactKeys(data, actionKeys)&&data.profile==="ALL"&&skillCanonical(data.payload)==='{"confirm":true}';

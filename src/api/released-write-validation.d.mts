@@ -4,7 +4,7 @@ export interface DecisionRequest {
   decision: 'INTERESTED' | 'NOT_INTERESTED' | 'NEED_MORE_INFO'; reason?: string | null; reasons?: string[];
 }
 export interface SkillRequest {
-  action: 'skills_inventory' | 'skills_v2_assess' | 'skills_v2_classify' | 'skills_v2_activate' | 'skills_v2_override';
+  action: 'skills_inventory' | 'skills_v2_assess' | 'skills_v2_classify' | 'skills_v2_activate' | 'skills_v2_override' | 'skills_llm_dictionary';
   profile: 'alex-de' | 'alex-at' | 'ALL'; requestId: string; expectedRevision: string;
   skillId?: string; payload: Record<string, unknown>;
 }

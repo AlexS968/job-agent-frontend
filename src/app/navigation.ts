@@ -49,6 +49,12 @@ export function createNavigation(host: NavigationHost, storage: Storage, notice:
       return () => { host.removeEventListener('hashchange', sync); host.removeEventListener('popstate', sync); };
     },
     navigate(route: Route) { host.location.hash = '#' + route; sync(); },
+    openSkill(profile:Profile,skillId:string) {
+      const url=new URL(host.location.href);
+      for(const key of deepLinkKeys)url.searchParams.delete(key);
+      url.searchParams.set('skillProfile',profile);url.searchParams.set('assess',skillId);url.hash='#skills';
+      host.history.replaceState(null,'',url.pathname+url.search+url.hash);sync();
+    },
     setProfile(profile: Profile) {
       if (!['alex-de', 'alex-at'].includes(profile)) throw Error('Unsupported profile.');
       if (profile !== snapshot.profile) update({profile});
