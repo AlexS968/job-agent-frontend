@@ -19,6 +19,12 @@ const states:Record<string,string> = {
 };
 const labels:Record<string,string> = {PENDING_REFRESH:'Pending refresh',MET:'Meets target floor',MINOR:'Minor gap',SEVERE:'Serious gap',BLOCKER:'Skill absent',UNKNOWN:'Unknown'};
 
+function importance(value:unknown,origin:unknown) {
+  if(value==='REQUIRED')return 'Required';
+  if(value==='PREFERRED')return origin==='DEFAULT'?'Preferred (inferred)':'Preferred';
+  return 'Unknown';
+}
+
 function Suggestion({option,page,item,profile,source,service,onSaved}: {
   option:RecordValue;page:RecordValue;item:Vacancy;profile:Profile;source:number;service:Overrides;onSaved:(id?:string,conflict?:boolean)=>void;
 }) {
@@ -44,7 +50,7 @@ function Suggestion({option,page,item,profile,source,service,onSaved}: {
   }
   const known=skillUuid(option.skillId),rejected=option.suggestionState==='REJECTED';
   return <div>
-    <p>{text(option.name)} · {text(option.strength)} · {labels[text(option.matchState)] ?? 'Unknown'}{option.negated===true?' · Negated':''}</p>
+    <p>{text(option.name)} · {importance(option.strength,option.strengthOrigin)} · {labels[text(option.matchState)] ?? 'Unknown'}{option.negated===true?' · Negated':''}</p>
     <p>Source: {text(record(option.evidence).text)}</p>
     <p>{rejected?'You rejected this suggestion.':known?'Known skill.':'New skill discovery candidate.'}
       {option.assessment!=null && ' Assessment recorded.'}</p>
@@ -59,6 +65,23 @@ function Suggestion({option,page,item,profile,source,service,onSaved}: {
     </div>}
     {message&&<p role="status">{message}</p>}
   </div>;
+}
+
+export function AdvisoryEvidence({item,page,profile,source,offset,service,onSaved}: {
+  item:Vacancy;page:RecordValue;profile:Profile;source:number;offset:number;service:Overrides;onSaved:(id?:string,conflict?:boolean)=>void;
+}) {
+  const groups=rows(page.items);
+  const inferred=groups.some(group=>group.importance==='PREFERRED'&&group.importanceOrigin==='DEFAULT'||
+    rows(group.alternatives).some(option=>option.strength==='PREFERRED'&&option.strengthOrigin==='DEFAULT'));
+  return <>
+    {inferred&&<p>Preferred (inferred) means Job Agent treated the skill as desirable because the posting did not specify its importance.</p>}
+    {page.extractionState==='PARTIAL'&&<p role="status">Partial extraction. Additional requirements may be missing.</p>}
+    {page.comparisonStale===true&&<p role="status">Source evidence and suggestions are current. Match conclusions are pending refresh.</p>}
+    {groups.map((group,index)=><div className="comparison-entry" key={`${offset}:${index}`}>
+        <p>{group.operator==='OR'?'Any alternative (OR)':group.operator==='AND'?'All requirements (AND)':'Requirement'} · {importance(group.importance,group.importanceOrigin)} · {labels[text(group.matchState)] ?? 'Unknown'}</p>
+        {rows(group.alternatives).map((option,i)=><Suggestion key={i} item={item} profile={profile} source={source} option={option} page={page} service={service} onSaved={onSaved}/>)}
+      </div>)}
+  </>;
 }
 
 export function AdvisoryDetails({item,profile,service}:{item:Vacancy;profile:Profile;service:Overrides}) {
@@ -81,12 +104,8 @@ export function AdvisoryDetails({item,profile,service}:{item:Vacancy;profile:Pro
     <p>Validated source evidence and comparison with current Skills assessments. Advisory results do not affect vacancy visibility or ranking.</p>
     {error?<p role="status">Advisory data is unavailable.</p>:!page?<p role="status">Loading advisory requirements…</p>:
       page.state!=='CURRENT'?<p role="status">{states[text(page.state)] ?? 'Advisory comparison unavailable.'}</p>:<>
-        {page.extractionState==='PARTIAL'&&<p role="status">Partial extraction. Additional requirements may be missing.</p>}
-        {page.comparisonStale===true&&<p role="status">Source evidence and suggestions are current. Match conclusions are pending refresh.</p>}
-        {rows(page.items).map((group,index)=><div className="comparison-entry" key={`${offset}:${index}`}>
-            <p>{group.operator==='OR'?'Any alternative (OR)':group.operator==='AND'?'All requirements (AND)':'Requirement'} · {text(group.importance)} · {labels[text(group.matchState)] ?? 'Unknown'}</p>
-            {rows(group.alternatives).map((option,i)=><Suggestion key={i} item={item} profile={profile} source={source} option={option} page={page} service={service} onSaved={(id,conflict)=>{setAssessmentId(id);setNotice(conflict?'Dictionary changed. Reloaded current suggestions.':'Dictionary decision saved.');setPage(undefined);setRevision(n=>n+1);}}/>)}
-          </div>)}
+        <AdvisoryEvidence item={item} page={page} profile={profile} source={source} offset={offset} service={service}
+          onSaved={(id,conflict)=>{setAssessmentId(id);setNotice(conflict?'Dictionary changed. Reloaded current suggestions.':'Dictionary decision saved.');setPage(undefined);setRevision(n=>n+1);}}/>
         {typeof page.nextOffset==='number'&&<button type="button" onClick={()=>setOffset(page.nextOffset as number)}>More advisory evidence</button>}
       </>}
     <button type="button" onClick={refresh}>Refresh advisory comparison</button>
