@@ -255,7 +255,7 @@ test('obsolete evidence cannot publish after Details disposal',async () => {
   assert.deepEqual(entries,[]);
 });
 
-test('React shows compatible evidence during a continuation and retry, and hides it on invalidation',async t => {
+async function comparisonViews(t) {
   const paths = ['VacancyCard.tsx','comparison/Comparison.tsx','comparison/Advisory.tsx'];
   const urls = paths.map(p=>new URL('../../src/features/vacancies/' + p,import.meta.url));
   const sources = new Map(await Promise.all(urls.map(async url=>{
@@ -267,8 +267,44 @@ test('React shows compatible evidence during a continuation and retry, and hides
     return sources.has(url) ? {format:'module',source:sources.get(url),shortCircuit:true} : next(url,context);
   }});
   t.after(()=>hooks.deregister());
-  const {DetailsView}=await import(urls[0]);
-  const {ComparisonEvidence}=await import(urls[1]);
+  return Promise.all(urls.map(url=>import(url)));
+}
+
+test('Advisory evidence uses only supplied preference provenance at both levels',async t=>{
+  const [,,{AdvisoryEvidence}]=await comparisonViews(t);
+  const render=items=>renderToStaticMarkup(createElement(AdvisoryEvidence,{
+    item,profile,source:sourceId,offset:0,service:{enabled:()=>false},onSaved(){},
+    page:{state:'CURRENT',items,comparisonStale:true,extractionState:'PARTIAL'}
+  }));
+  const term=(name,strength,strengthOrigin)=>({name,strength,strengthOrigin,matchState:'PENDING_REFRESH'});
+  const single=(importance,importanceOrigin)=>({importance,importanceOrigin,alternatives:[term('Java',importance,importanceOrigin)]});
+  for(const origin of ['EXPLICIT','INHERITED',null,undefined,'FUTURE']) {
+    const html=render([single('PREFERRED',origin)]);
+    assert.doesNotMatch(html,/inferred/);
+    assert.equal(html.match(/· Preferred ·/g).length,2);
+  }
+  const legacy=render([{importance:'PREFERRED',alternatives:[{name:'Java',strength:'PREFERRED'}]}]);
+  assert.doesNotMatch(legacy,/inferred/);
+  const mixed={operator:'AND',importance:'UNKNOWN',importanceOrigin:null,alternatives:[
+    term('Java','REQUIRED','EXPLICIT'),{...term('Kotlin','UNKNOWN',null),negated:true}]};
+  const preferred={operator:'AND',importance:'PREFERRED',importanceOrigin:'DEFAULT',alternatives:[
+    term('Java','PREFERRED','DEFAULT'),term('Docker','PREFERRED','EXPLICIT')]};
+  const html=render([preferred,mixed,single('REQUIRED','DEFAULT'),single('UNKNOWN','DEFAULT'),single(undefined,undefined)]);
+  assert.equal(html.match(/· Preferred \(inferred\) ·/g).length,2);
+  assert.equal(html.match(/means Job Agent treated the skill as desirable/g).length,1);
+  assert.match(html,/Docker · Preferred ·/);
+  assert.match(html,/All requirements \(AND\) · Unknown ·/);
+  assert.match(html,/Kotlin · Unknown · Pending refresh · Negated/);
+  assert.match(html,/Java · Required ·/);
+  assert.match(html,/pending refresh/);
+  assert.match(html,/Partial extraction/);
+  assert.doesNotMatch(html,/undefined|null|REQUIRED|PREFERRED/);
+  assert.match(render([{...mixed,alternatives:[term('Java','PREFERRED','DEFAULT'),term('Go','REQUIRED','EXPLICIT')]}]),
+    /All requirements \(AND\) · Unknown ·/);
+});
+
+test('React shows compatible evidence during a continuation and retry, and hides it on invalidation',async t => {
+  const [{DetailsView},{ComparisonEvidence}]=await comparisonViews(t);
   const reason=page({nextOffset:1});
   const evidence=acceptPage(item,profile,reason,0).evidence;
   const props={visible:{result:{item,reason,updated:false},evidence},loading:true,conflict:false,refresh(){},retry(){},more(){}};
