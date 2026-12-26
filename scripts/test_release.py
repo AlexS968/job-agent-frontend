@@ -361,3 +361,75 @@ class ReleaseTest(unittest.TestCase):
                 shutil.rmtree(root/'.frontend-release');(root/'context.json').unlink()
                 invoke(*context_args,'--restore-version',target['version'],'--release','.frontend-release')
                 self.assertEqual(target,release.load_release(root/'.frontend-release')[0]['pointer'])
+
+
+class IconReleaseTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.dist = self.root / 'dist'
+        (self.dist / 'assets').mkdir(parents=True)
+        (self.dist / '.vite').mkdir()
+        entry = {'file': 'assets/test.js', 'css': ['assets/test.css']}
+        (self.dist / '.vite/manifest.json').write_bytes(release.encoded({'index.html':entry}))
+        (self.dist / entry['file']).write_bytes(b'js')
+        (self.dist / entry['css'][0]).write_bytes(b'css')
+        self.html = b'<head></head><script src="./assets/test.js"></script><link href="./assets/test.css">'
+        (self.dist / 'index.html').write_bytes(self.html)
+        self.store = MemoryStore()
+        self.revision = 'a' * 40
+        self.store.put('last.json', release.encoded({'revision': self.revision}), create=True)
+
+    def prepare(self, name):
+        folder = self.root / name
+        release.prepare(self.dist, folder, self.revision)
+        value, assets = release.load_release(folder, self.revision)
+        return value['pointer'], assets
+
+    def add_icon(self):
+        (self.dist / 'index.html').write_bytes(self.html.replace(b'</head>', release.ICON_LINK+b'</head>'))
+        (self.dist / release.ICON).write_bytes(b'<svg/>')
+
+    def test_icon_bytes_change_version_and_tampering_fails(self):
+        self.add_icon()
+        first, assets = self.prepare('first')
+        self.assertIn(release.icon_link(first['version']), assets['index.html'])
+        self.assertEqual(first, self.prepare('repeat')[0])
+        (self.dist / release.ICON).write_bytes(b'<svg width="40"/>')
+        self.assertNotEqual(first['version'], self.prepare('different')[0]['version'])
+        (self.root / 'first' / release.ICON).write_bytes(b'changed')
+        with self.assertRaisesRegex(release.ReleaseError, 'ASSET_HASH_CHANGED'):
+            release.load_release(self.root / 'first')
+
+    def test_restore_both_formats_and_reject_missing_declared_icon(self):
+        legacy, old = self.prepare('legacy')
+        for name, raw in old.items():
+            self.store.put('frontend/versions/'+legacy['version']+'/'+name, raw, create=True)
+        self.store.put('frontend/pointer.json', release.encoded(legacy), create=True)
+        self.add_icon()
+        new, assets = self.prepare('new')
+        key = 'frontend/versions/'+new['version']+'/'+release.ICON
+        self.assertTrue(release.Store.asset_key(key))
+        release.publish(self.store, new, assets, release.context(self.store), evidence(new, self.revision), lambda _: None)
+        with patch.dict(os.environ, {'GITHUB_SHA':self.revision}):
+            for target in (legacy, new):
+                folder = self.root / target['version']
+                release.restore_candidate(self.store, target['version'], folder)
+                value, restored = release.load_release(folder)
+                self.assertEqual(target, value['pointer'])
+                release.publish(self.store, target, restored, release.context(self.store),
+                                evidence(target, self.revision), lambda _: None)
+                self.assertEqual(target, self.store.json('frontend/pointer.json')[0])
+            del self.store.objects[key]
+            with self.assertRaisesRegex(release.ReleaseError, 'IMMUTABLE_ASSET_INVALID'):
+                release.restore_candidate(self.store, new['version'], self.root / 'broken')
+
+    def test_extra_file_and_invalid_pointer_rejected(self):
+        target, _ = self.prepare('old')
+        target['hashes']['unexpected'] = 'a' * 64
+        with self.assertRaisesRegex(release.ReleaseError, 'INVALID_POINTER'):
+            release.pointer(target)
+        (self.dist / 'unknown').touch()
+        with self.assertRaisesRegex(release.ReleaseError, 'INVENTORY'):
+            self.prepare('invalid')

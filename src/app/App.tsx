@@ -14,16 +14,7 @@ import { useApplication } from './context.tsx';
 import { createDecisions } from '../features/vacancies/decisions/coordinator.ts';
 import { Vacancies } from '../features/vacancies/Vacancies.tsx';
 
-// The application name next to the mark provides its accessible label.
-function BrandIcon() {
-  return <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="40" height="40" aria-hidden="true" focusable="false">
-    <rect width="64" height="64" fill="#153e75"/>
-    <circle cx="28" cy="28" r="12" fill="none" stroke="#fff" strokeWidth="4"/>
-    <line x1="37" y1="37" x2="49" y2="49" stroke="#fff" strokeWidth="4.5" strokeLinecap="round"/>
-    <path d="M22 28.5l4.2 4.2 7.3-8.4" fill="none" stroke="#f0a04b" strokeWidth="3.5"
-          strokeLinecap="round" strokeLinejoin="round"/>
-  </svg>;
-}
+import {BrandIcon} from './BrandIcon.mts';
 
 const labels: Record<Route, string> = {vacancies: 'Vacancies', skills: 'Skills', 'source-report': 'Source Report', 'market-analysis': 'Market Analysis'};
 export function App({storage}: {storage: Storage}) {
