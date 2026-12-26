@@ -65,6 +65,21 @@ async function checkSessionLifecycle({origin, cookie, click, waitFor, visible, r
   });
 }
 
+// Runs in the page. Three-file releases have no icon declaration.
+async function decodedFavicon() {
+  const links = document.querySelectorAll('link[rel~="icon"]');
+  if (!links.length) return true;
+  const script = document.querySelector('script[src^="/app.js?v="]');
+  if (!script || links.length !== 1) return false;
+  const release = new URL(script.src).searchParams.get('v');
+  const icon = links[0];
+  if (icon.type !== 'image/svg+xml' || icon.href !== location.origin + '/?asset=favicon&v=' + release) return false;
+  const image = new Image();
+  image.src = icon.href;
+  await image.decode();
+  return image.naturalWidth > 0 && image.naturalWidth === image.naturalHeight;
+}
+
 if (require.main !== module) {
   module.exports = {selectInterestedDecision, checkSessionLifecycle};
   return;
@@ -194,6 +209,7 @@ async function browserChecks() {
 
   begin('vacancies-normal-excluded');
   await waitFor(visible(normal), 'PROBE_VACANCIES_NORMAL');
+  assert.equal(await evaluate('(' + decodedFavicon.toString() + ')()'), true, 'Invalid declared favicon');
   await waitFor('(() => {const node = ' + selector + '; if (!node) return false; node.value = "EXCLUDED"; node.dispatchEvent(new Event("change", {bubbles:true})); return true;})()', 'PROBE_VACANCIES_SELECTOR');
   await waitFor(visible(excluded) + ' && !(' + visible(normal) + ')', 'PROBE_VACANCIES_EXCLUDED');
   pass();

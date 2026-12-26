@@ -103,3 +103,23 @@ test('CLI rejects a caller-supplied artifact directory', async (t) => {
   assert.match(result.stderr, /Artifact directory arguments are not supported/);
   assert.doesNotMatch(result.stdout, /Artifact contract PASS/);
 });
+
+test('accepts only the exact standalone React mark as a declared favicon', async (t) => {
+  const {createElement} = await import('react');
+  const {renderToStaticMarkup} = await import('react-dom/server');
+  const {BrandIcon} = await import('../src/app/BrandIcon.mts');
+  const standalone = renderToStaticMarkup(createElement(BrandIcon, {standalone: true}));
+  const shell = renderToStaticMarkup(createElement(BrandIcon));
+  assert.equal(standalone, shell.replace(' aria-hidden="true" focusable="false"', ''));
+  assert.doesNotMatch(standalone, /<script|<image|<use|<style|\son\w+=|href=|url\(/i);
+  const link = '<link rel="icon" type="image/svg+xml" sizes="any" href="./favicon.svg">';
+  const html = '<head>'+link+'</head><div id="root"></div><script type="module" src="./assets/main.js"></script><link rel="stylesheet" href="./assets/main.css">';
+  const root = await fixture(t, {html});
+  await assert.rejects(checkArtifact(root), /Missing or unlisted/);
+  await writeFile(path.join(root, 'favicon.svg'), standalone);
+  assert.ok((await checkArtifact(root)).includes('favicon.svg'));
+  await writeFile(path.join(root, 'favicon.svg'), '<svg onload="unsafe()"/>');
+  await assert.rejects(checkArtifact(root), /Unexpected favicon/);
+  await writeFile(path.join(root, 'index.html'), html.replace(link, link + link));
+  await assert.rejects(checkArtifact(root), /Duplicate favicon/);
+});

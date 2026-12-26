@@ -4,7 +4,7 @@
 
 F1 replaces cross-repository promotion with same-run publication after protected
 main CI and the exact Sonar check. The unprivileged build validates the Vite
-manifest and prepares three fixed-route assets with release version and SHA-256
+manifest and prepares versioned assets with release version and SHA-256
 identity. The unprivileged connected probe checks actual backend production
 revision using the frontend-owned journey and a loopback-only browser sandbox.
 Before publication, the production environment job freezes the backend journal
@@ -31,6 +31,21 @@ require legacy admission/signing APIs. The `FRONTEND_AUTOMATION_ENABLED` switch
 stays false until verified B1 and S0 clean-up. Production activation and live
 rollback verification remain pending. The archive publication contract below is
 historical.
+
+## Browser icon delivery
+
+Deploy the compatible backend before publishing this frontend. The Vite build
+renders the shared BrandIcon into favicon.svg. The unversioned HTML and all
+asset bytes determine the release version before rewriting the HTML URLs.
+Hash the final bytes of index.html, app.js, style.css and favicon.svg. Serve
+the declared icon at /?asset=favicon&v=VERSION on the current origin. A browser
+request for /favicon.ico is independent and can return 404.
+
+Restore either inventory through restore_version. Legacy HTML requires just
+the original three objects. Icon-bearing HTML must have the corresponding
+immutable SVG. Before rolling the backend back to a legacy reader, restore
+and verify a three-file frontend first, then hold four-file publications.
+Check both public origins, the tab icon and the release hashes after delivery.
 
 ## Historical record
 

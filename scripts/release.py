@@ -12,6 +12,11 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, ProxyHandler, build_opener
 
 NAMES = ('index.html', 'app.js', 'style.css')
+ICON = 'favicon.svg'
+ICON_LIMIT = 4096
+ICON_PATH = '/?asset=favicon&v='
+ICON_LINK = f'<link rel="icon" type="image/svg+xml" sizes="any" href="./{ICON}">'.encode()
+ICON_CSP = "default-src 'none'; sandbox"
 MAX_ASSET_BYTES = 2_000_000
 PREFIX = 'release/'
 REPOSITORY = 'AlexS968/job-agent-frontend'
@@ -44,7 +49,7 @@ def hex_id(value, size=64):
 def pointer(value):
     require(isinstance(value, dict) and set(value) == {'version', 'hashes'} and
             hex_id(value['version']) and isinstance(value['hashes'], dict) and
-            set(value['hashes']) == set(NAMES) and all(hex_id(v) for v in value['hashes'].values()),
+            set(value['hashes']) in (set(NAMES), {*NAMES, ICON}) and all(hex_id(v) for v in value['hashes'].values()),
             'INVALID_POINTER')
     return value
 
@@ -65,6 +70,31 @@ def confined_path(directory, relative):
     return path
 
 
+def icon_link(version):
+    return ICON_LINK.replace(('./' + ICON).encode(), (ICON_PATH.replace('&', '&amp;') + version).encode())
+
+
+def declares_icon(html, link):
+    if b'favicon' not in html and b'rel="icon"' not in html:
+        return False
+    require(html.count(link) == html.count(b'rel="icon"') == 1, 'INVALID_ICON_DECLARATION')
+    return True
+
+
+def build_assets(dist, script, css):
+    html = bounded(confined_path(dist, 'index.html'))
+    bundle = {'index.html':html, 'app.js':bounded(confined_path(dist, script)),
+              'style.css':bounded(confined_path(dist, css))}
+    expected = {'index.html', '.vite/manifest.json', script, css}
+    if declares_icon(html, ICON_LINK):
+        expected.add(ICON)
+        bundle[ICON] = bounded(confined_path(dist, ICON))
+        require(len(bundle[ICON]) <= ICON_LIMIT, 'ASSET_SIZE_INVALID')
+    require({p.relative_to(dist).as_posix() for p in dist.rglob('*') if not p.is_dir() or p.is_symlink()}
+            == expected, 'ARTIFACT_INVENTORY_INVALID')
+    return bundle
+
+
 def prepare(dist, output, revision):
     require(hex_id(revision,40), 'INVALID_REVISION')
     manifest = json.loads(bounded(confined_path(dist, '.vite/manifest.json')))
@@ -74,9 +104,9 @@ def prepare(dist, output, revision):
     require(isinstance(css,list) and len(css)==1 and
             re.fullmatch(r'assets/[A-Za-z0-9_-]+[.]js',script) and
             re.fullmatch(r'assets/[A-Za-z0-9_-]+[.]css',css[0]), 'ARTIFACT_MANIFEST_INVALID')
-    html = bounded(confined_path(dist, 'index.html'))
-    bundle = {'index.html':html,'app.js':bounded(confined_path(dist, script)),'style.css':bounded(confined_path(dist, css[0]))}
+    bundle = build_assets(dist, script, css[0])
     version = digest(encoded({'revision':revision,'assets':{name:digest(raw) for name,raw in bundle.items()}}))
+    html = bundle['index.html'].replace(ICON_LINK, icon_link(version))
     for name,file in (('app.js',script),('style.css',css[0])):
         original=('./'+file).encode()
         require(html.count(original)==1,'ARTIFACT_HTML_INVALID')
@@ -97,7 +127,11 @@ def load_release(directory, revision=None):
     require(isinstance(value,dict) and set(value)=={'revision','pointer'},'RELEASE_INVALID')
     require(hex_id(value['revision'],40) and (revision is None or value['revision']==revision),'RELEASE_REVISION_CHANGED')
     target=pointer(value['pointer'])
-    assets={name:bounded(confined_path(directory, name)) for name in NAMES}
+    require({p.name for p in directory.iterdir()} == {*target['hashes'], 'release.json'},
+            'RELEASE_INVENTORY_INVALID')
+    assets={name:bounded(confined_path(directory, name)) for name in target['hashes']}
+    require(declares_icon(assets['index.html'], icon_link(target['version'])) == (ICON in assets),
+            'RELEASE_INVENTORY_INVALID')
     require({name:digest(raw) for name,raw in assets.items()}==target['hashes'],'ASSET_HASH_CHANGED')
     return value,assets
 
@@ -111,7 +145,7 @@ class Store:
     @staticmethod
     def asset_key(key):
         return isinstance(key, str) and re.fullmatch(
-            r'frontend/versions/[a-f0-9]{64}/(?:index[.]html|app[.]js|style[.]css)', key) is not None
+            r'frontend/versions/[a-f0-9]{64}/(?:index[.]html|app[.]js|style[.]css|favicon[.]svg)', key) is not None
 
     def get(self,key):
         require(key in ('last.json', 'active.json', 'frontend/pointer.json') or self.asset_key(key),
@@ -241,9 +275,25 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
 
 
+def verify_public_icon(opener, origin, target):
+    url = origin + ICON_PATH + target['version']
+    with opener.open(Request(url, method='GET'), timeout=15) as result:
+        headers = result.headers
+        raw = result.read(ICON_LIMIT + 1)
+        require(result.status == 200 and 0 < len(raw) <= ICON_LIMIT and digest(raw) == target['hashes'][ICON]
+                and headers.get('Content-Type') == 'image/svg+xml'
+                and headers.get('Content-Security-Policy') == ICON_CSP
+                and headers.get('X-Content-Type-Options') == 'nosniff'
+                and headers.get('X-Frontend-Version') == target['version']
+                and headers.get('Cache-Control') == 'public, max-age=31536000, immutable',
+                'PUBLIC_ICON_INVALID')
+
+
 def public_smoke(origin,target):
     require(re.fullmatch('https://[a-zA-Z0-9][a-zA-Z0-9.-]*',origin or ''),'SITE_ORIGIN_REQUIRED')
     opener=build_opener(ProxyHandler({}),NoRedirect())
+    if ICON in target['hashes']:
+        verify_public_icon(opener, origin, target)
     for name,path in (('index.html','/'),('app.js','/app.js'),('style.css','/style.css')):
         with opener.open(Request(origin+path+('' if path=='/' else '?v='+target['version'])),timeout=15) as result:
             raw=result.read(MAX_ASSET_BYTES+1)
@@ -325,6 +375,10 @@ def restore_candidate(store, version, directory):
         raw, _ = store.get('frontend/versions/' + version + '/' + name)
         require(raw is not None, 'IMMUTABLE_ASSET_INVALID')
         assets[name] = raw
+    if declares_icon(assets['index.html'], icon_link(version)):
+        raw, _ = store.get('frontend/versions/' + version + '/' + ICON)
+        require(raw is not None and 0 < len(raw) <= ICON_LIMIT, 'IMMUTABLE_ASSET_INVALID')
+        assets[ICON] = raw
     target = {'version': version, 'hashes': {name: digest(raw) for name, raw in assets.items()}}
     require(('/app.js?v=' + version).encode() in assets['index.html'] and
             ('/style.css?v=' + version).encode() in assets['index.html'], 'IMMUTABLE_HTML_INVALID')

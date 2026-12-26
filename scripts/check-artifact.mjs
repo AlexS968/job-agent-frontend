@@ -1,8 +1,14 @@
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {BrandIcon} from '../src/app/BrandIcon.mts';
 import assert from 'node:assert/strict';
 import { readdir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'parse5';
+
+const iconFile = 'favicon.svg';
+const maxIconBytes = 4096;
 
 export async function checkArtifact(directory) {
   const root = await realpath(directory);
@@ -40,6 +46,7 @@ export async function checkArtifact(directory) {
   const scripts = [];
   const styles = [];
   let mounts = 0;
+  let icons = 0;
   function visit(node) {
     const attrs = Object.fromEntries((node.attrs ?? []).map(({ name, value }) => [name, value]));
     if (attrs.id === 'root') mounts += 1;
@@ -48,7 +55,11 @@ export async function checkArtifact(directory) {
       assert(attrs.src, 'Inline scripts are not part of this artifact contract');
       scripts.push(assetPath(attrs.src));
     }
-    if (node.tagName === 'link') {
+    if (node.tagName === 'link' && attrs.rel === 'icon') {
+      assert.deepEqual(attrs, {rel: 'icon', type: 'image/svg+xml', sizes: 'any', href: './' + iconFile});
+      assert.equal(node.parentNode.tagName, 'head');
+      icons += 1;
+    } else if (node.tagName === 'link') {
       assert(['stylesheet', 'modulepreload'].includes(attrs.rel), 'Unexpected HTML link');
       const asset = assetPath(attrs.href);
       assert(expected.has(asset), 'HTML link is absent from the manifest');
@@ -60,6 +71,9 @@ export async function checkArtifact(directory) {
   assert.equal(mounts, 1, 'Expected one React mount point');
   assert.deepEqual(scripts, [script], 'HTML entry differs from manifest');
   assert.deepEqual(styles, [stylesheet], 'HTML CSS differs from manifest');
+
+  assert(icons <= 1, 'Duplicate favicon');
+  if (icons) expected.add(iconFile);
 
   async function inventory(relative = '') {
     const entries = await readdir(path.join(root, relative), { withFileTypes: true });
@@ -75,6 +89,11 @@ export async function checkArtifact(directory) {
   const comparePaths = (left, right) => left.localeCompare(right, 'en');
   const actual = (await inventory()).sort(comparePaths);
   assert.deepEqual(actual, [...expected].sort(comparePaths), 'Missing or unlisted artifact files');
+  if (icons) {
+    const svg = await readFile(path.join(root, iconFile), 'utf8');
+    assert.equal(svg, renderToStaticMarkup(createElement(BrandIcon, {standalone: true})), 'Unexpected favicon');
+    assert(Buffer.byteLength(svg) <= maxIconBytes, 'Oversized favicon');
+  }
   return actual;
 }
 
