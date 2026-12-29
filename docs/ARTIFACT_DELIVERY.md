@@ -27,10 +27,10 @@ new release. A backend baseline marked `recovery_required` blocks publication
 until the verified forward fix completes. Manual emergency recovery dispatches the same workflow
 on `main` with `restore_version` equal to an existing immutable version and runs
 fresh connected compatibility before any conditional switch. This does not
-require legacy admission/signing APIs. The `FRONTEND_AUTOMATION_ENABLED` switch
-stays false until verified B1 and S0 clean-up. Production activation and live
-rollback verification remain pending. The archive publication contract below is
-historical.
+require legacy admission/signing APIs. The `FRONTEND_AUTOMATION_ENABLED` switch gates
+production publication. The [delivery record](https://github.com/AlexS968/job-agent/blob/47ab888508b859159064c45d56143eed50f8c024/docs/PROJECT_HANDOVER.md)
+covers the rollout and the verified restore. See the [release diagram](DELIVERY.md)
+for the current path. The archive publication contract below is historical.
 
 ## Browser icon delivery
 
