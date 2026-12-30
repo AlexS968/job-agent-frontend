@@ -49,8 +49,10 @@ Check both public origins, the tab icon and the release hashes after delivery.
 
 ## Historical record
 
-The material below is retained as dated evidence of the preceding delivery system.
-Use the current operating contract above and the linked runbook for the replacement.
+The sections below describe the former release process. If a release fails,
+see [when to rerun failed jobs or all jobs](#december-18-2026--direct-publication).
+For routine releases and emergency restores, follow the
+[frontend release and recovery procedure](https://github.com/AlexS968/job-agent/blob/main/docs/FRONTEND_DELIVERY.md#normal-release-and-emergency-frontend-recovery).
 
 Base: `80d6dbfc30c69a1d35a662abe1396e15a2fa3b37`.
 Branch: `codex/frontend-artifact-delivery`. No deployment is performed here.
